@@ -7,6 +7,16 @@
 
 /** @type {TestRequest[]} */
 export const requests = [];
+
+export class FetchError extends Error {
+  /** @param {"FetchError" | "UnexpectedFetchError"} name @param {number} status @param {Response} res */
+  constructor(name, status, res) {
+    super(name);
+    this.name = name;
+    this.status = status;
+    this.res = res;
+  }
+}
 /** @type {ApiHandler} */
 let handler = () => Promise.resolve(null);
 

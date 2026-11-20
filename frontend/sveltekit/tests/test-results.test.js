@@ -20,6 +20,10 @@ import { Window } from "happy-dom";
  * @property {typeof import("./test-results-entry.js").mountPage} mountPage
  * @property {TestRequest[]} requests
  * @property {() => void} resetApi
+ * @property {() => void} resetAuth
+ * @property {(handler: (fetcher: typeof fetch) => Promise<"authenticated" | "unauthenticated" | "unknown">) => void} setAuthHandler
+ * @property {string[]} authChecks
+ * @property {typeof import("./test-results-api.js").FetchError} FetchError
  * @property {(handler: ApiHandler) => void} setHandler
  * @property {(component: object) => Promise<void>} unmountPage
  * @property {() => string} currentSearchUrl
@@ -86,6 +90,10 @@ before(async () => {
               {
                 find: "$lib/api/client",
                 replacement: resolve("tests/test-results-api.js"),
+              },
+              {
+                find: "$lib/stores/user.svelte",
+                replacement: resolve("tests/test-results-user.js"),
               },
               { find: "$lib", replacement: resolve("src/lib") },
             ],
@@ -2246,5 +2254,508 @@ void test("editing another field preserves malformed advanced URL conditions unt
   assert.equal(cleared.searchParams.has("artefacts"), false);
   assert.deepEqual(cleared.searchParams.getAll("test_plans"), []);
   assert.equal(cleared.searchParams.get("page_size"), "25");
+  await unmountFromDocument(component, target);
+});
+
+void test("applied filter chips reflect valid URL state across filter types", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  const metadata = [
+    `${harness.encodeMetadataPart("device: type")}:${harness.encodeMetadataPart("arm64, revision 1")}`,
+    `${harness.encodeMetadataPart("meta; category")}:${harness.encodeMetadataPart("value; with comma, colon:")}`,
+  ];
+  const params = new URLSearchParams();
+  params.append("families", "snap");
+  params.append("families", "deb");
+  params.append("test_result_statuses", "PASSED");
+  params.append("artefacts", "artifact-a");
+  params.append("artefact_versions", "1.2.3");
+  params.append("artefact_tracks", "stable");
+  params.append("environments", "lab-a");
+  params.append("test_cases", "smoke-case");
+  params.append("test_plans", "nightly-plan");
+  params.append("from_date", "2026-01-01T00:00:00Z");
+  params.append("until_date", "2026-01-31T23:59:59Z");
+  params.append("artefact_stages", "");
+  params.append("artefact_stages", "edge");
+  params.append("artefact_stages", "(none)");
+  params.append("artefact_stages", "explicitly empty stage");
+  params.append("test_execution_statuses", "IN_PROGRESS");
+  params.append("template_ids", "template-a");
+  params.append("artefact_is_archived", "false");
+  params.append("rerun_is_requested", "false");
+  params.append("execution_is_latest", "false");
+  params.append("issues", "11");
+  params.append("issues", "12");
+  params.append("reviewer_ids", "none");
+  for (const pair of metadata) params.append("execution_metadata", pair);
+  harness.resetSearchUrl(`http://localhost/test-results?${params}`);
+  harness.setHandler(() => Promise.resolve(makePage([])));
+  const { component, target } = mountInDocument();
+  await settlePromises();
+
+  const chips = [
+    ...target.querySelectorAll(".applied-filters button[aria-label]"),
+  ];
+  const names = chips.map((chip) => chip.getAttribute("aria-label"));
+  for (const name of [
+    "Open Created — From filter: 2026-01-01T00:00:00Z",
+    "Open Created — Until filter: 2026-01-31T23:59:59Z",
+    'Open Family filter: ["snap","deb"]',
+    'Open Result status filter: ["PASSED"]',
+    'Open Artefact filter: ["artifact-a"]',
+    'Open Version filter: ["1.2.3"]',
+    'Open Track filter: ["stable"]',
+    'Open Environment filter: ["lab-a"]',
+    'Open Test case filter: ["smoke-case"]',
+    'Open Test plan filter: ["nightly-plan"]',
+    'Open Stage filter: ["","edge","(none)","explicitly empty stage"]',
+    'Open Execution status filter: ["IN_PROGRESS"]',
+    'Open Template ID filter: ["template-a"]',
+    "Open Artefact archived filter: No",
+    "Open Rerun requested filter: No",
+    "Open Execution version filter: Older only",
+    "Open Issues filter: Issue #11, Issue #12",
+    "Open Reviewers filter: Has no reviewer",
+    'Open Execution metadata filter: [["device: type","arm64, revision 1"],["meta; category","value; with comma, colon:"]]',
+  ]) {
+    assert.ok(names.includes(name), `missing chip ${name}`);
+  }
+  assert.equal(chips.length, 19);
+  const familyChip = chips.find(
+    (chip) =>
+      chip.getAttribute("aria-label") === 'Open Family filter: ["snap","deb"]',
+  );
+  assert.ok(familyChip);
+  assert.match(
+    familyChip.textContent,
+    /snap \+1/,
+    "visual summaries may be concise while the accessible name has full values",
+  );
+  assert.equal(harness.requests.length, 1);
+
+  await unmountFromDocument(component, target);
+
+  const exactValues = [];
+  for (const query of [
+    "artefacts=one%2C%20two&artefacts=three",
+    "artefacts=one&artefacts=two&artefacts=three",
+  ]) {
+    harness.resetApi();
+    harness.resetSearchUrl(`http://localhost/test-results?${query}`);
+    harness.setHandler(() => Promise.resolve(makePage([])));
+    const view = mountInDocument();
+    await settlePromises();
+    const chip = view.target.querySelector(
+      ".applied-filters button[aria-label]",
+    );
+    assert.ok(chip);
+    exactValues.push(chip.getAttribute("aria-label"));
+    await unmountFromDocument(view.component, view.target);
+  }
+  assert.deepEqual(exactValues, [
+    'Open Artefact filter: ["one, two","three"]',
+    'Open Artefact filter: ["one","two","three"]',
+  ]);
+
+  const stageNames = [];
+  for (const query of [
+    "artefact_stages=",
+    "artefact_stages=explicitly%20empty%20stage",
+  ]) {
+    harness.resetApi();
+    harness.resetSearchUrl(`http://localhost/test-results?${query}`);
+    harness.setHandler(() => Promise.resolve(makePage([])));
+    const view = mountInDocument();
+    await settlePromises();
+    const chip = view.target.querySelector(
+      ".applied-filters button[aria-label]",
+    );
+    assert.ok(chip);
+    stageNames.push(chip.getAttribute("aria-label"));
+    await unmountFromDocument(view.component, view.target);
+  }
+  assert.deepEqual(stageNames, [
+    'Open Stage filter: [""]',
+    'Open Stage filter: ["explicitly empty stage"]',
+  ]);
+
+  for (const [query, expected] of [
+    ["issues=any", "Open Issues filter: Has any issue"],
+    ["issues=none", "Open Issues filter: Has no issue"],
+    ["reviewer_ids=any", "Open Reviewers filter: Has any reviewer"],
+    ["issues=42&reviewer_ids=7", "Open Issues filter: Issue #42"],
+  ]) {
+    harness.resetApi();
+    harness.resetSearchUrl(`http://localhost/test-results?${query}`);
+    harness.setHandler(() => Promise.resolve(makePage([])));
+    const view = mountInDocument();
+    await settlePromises();
+    assert.ok(view.target.querySelector(`[aria-label="${expected}"]`), query);
+    await unmountFromDocument(view.component, view.target);
+  }
+});
+
+void test("filter chips open and focus their editor, preserve drafts, and scroll only the drawer", async () => {
+  assert.ok(harness);
+  assert.ok(browserWindow);
+  const geometryWindow = browserWindow;
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl(
+    "http://localhost/test-results?families=snap&artefacts=applied&until_date=2026-01-31T23%3A59%3A59Z&execution_metadata=" +
+      `${harness.encodeMetadataPart("category")}:${harness.encodeMetadataPart("value")}`,
+  );
+  harness.setHandler(() => Promise.resolve(makePage([])));
+  const { component, target } = mountInDocument();
+  await settlePromises();
+  openFilterDrawer(target);
+  await settlePromises();
+  const body = /** @type {HTMLElement | null} */ (
+    target.querySelector(".filter-panel-body")
+  );
+  assert.ok(body);
+  const scrollCalls = /** @type {ScrollToOptions[]} */ ([]);
+  Object.defineProperty(body, "clientHeight", {
+    configurable: true,
+    value: 120,
+  });
+  body.getBoundingClientRect = () => new geometryWindow.DOMRect(0, 100, 0, 120);
+  body.scrollTo = (options) => {
+    if (typeof options === "object") scrollCalls.push(options);
+  };
+  const untilGroup = target.querySelector(
+    '[data-search-filter-key="until_date"]',
+  );
+  const metadataGroup = target.querySelector(
+    '[data-search-filter-key="execution_metadata"]',
+  );
+  assert.ok(untilGroup);
+  assert.ok(metadataGroup);
+  const groupRect = () => new geometryWindow.DOMRect(0, 420, 0, 40);
+  untilGroup.getBoundingClientRect = groupRect;
+  metadataGroup.getBoundingClientRect = groupRect;
+  const previousMatchMedia = browserWindow.matchMedia.bind(browserWindow);
+  browserWindow.matchMedia = /** @type {Window["matchMedia"]} */ (
+    /** @type {unknown} */ (() => ({ matches: true }))
+  );
+  clickButton(target, '[aria-label="Close filters"]');
+  await settlePromises();
+
+  const originalUrl = harness.currentSearchUrl();
+  const fromChip = target.querySelector(
+    '[aria-label="Open Created — Until filter: 2026-01-31T23:59:59Z"]',
+  );
+  assert.ok(fromChip);
+  /** @type {HTMLElement} */ (/** @type {unknown} */ (fromChip)).click();
+  await settlePromises();
+  const dialog = target.querySelector("dialog#test-result-filter-drawer");
+  assert.ok(dialog?.hasAttribute("open"));
+  const untilInput = target.querySelector('[name="until_date"]');
+  assert.ok(untilInput);
+  assert.equal(target.ownerDocument.activeElement, untilInput);
+  assert.ok(untilGroup.classList.contains("filter-group-highlighted"));
+  assert.deepEqual(scrollCalls.at(-1), { top: 280, behavior: "auto" });
+
+  const artefactDraft = /** @type {HTMLTextAreaElement | null} */ (
+    target.querySelector('[name="artefacts"]')
+  );
+  assert.ok(artefactDraft);
+  artefactDraft.value = "draft-only";
+  dispatchBrowserEvent(artefactDraft, "input");
+  await settlePromises();
+  assert.equal(harness.currentSearchUrl(), originalUrl);
+  assert.equal(
+    harness.requests.length,
+    1,
+    "editing drafts does not fetch results",
+  );
+
+  browserWindow.matchMedia = /** @type {Window["matchMedia"]} */ (
+    /** @type {unknown} */ (() => ({ matches: false }))
+  );
+  const familyGroup = target.querySelector(
+    '[data-search-filter-key="families"]',
+  );
+  assert.ok(familyGroup);
+  familyGroup.getBoundingClientRect = groupRect;
+  const familyChip = [
+    ...target.querySelectorAll(".applied-filters button[aria-label]"),
+  ].find(
+    (chip) =>
+      chip.getAttribute("aria-label") === 'Open Family filter: ["snap"]',
+  );
+  assert.ok(familyChip);
+  /** @type {HTMLElement} */ (/** @type {unknown} */ (familyChip)).click();
+  await settlePromises();
+  assert.equal(
+    target.ownerDocument.activeElement,
+    target.querySelector('[name="families"]'),
+  );
+  assert.equal(scrollCalls.at(-1)?.behavior, "smooth");
+  browserWindow.matchMedia = /** @type {Window["matchMedia"]} */ (
+    /** @type {unknown} */ (() => ({ matches: true }))
+  );
+
+  const metadataChip = target.querySelector(
+    '[aria-label^="Open Execution metadata filter:"]',
+  );
+  assert.ok(metadataChip);
+  /** @type {HTMLElement} */ (/** @type {unknown} */ (metadataChip)).click();
+  await settlePromises();
+  assert.equal(
+    target.ownerDocument.activeElement,
+    target.querySelector('[name="metadata-value"]'),
+  );
+  assert.equal(
+    harness.requests.length,
+    1,
+    "opening the metadata editor does not trigger a suggestion or result request",
+  );
+  assert.equal(harness.currentSearchUrl(), originalUrl);
+  assert.equal(
+    /** @type {HTMLTextAreaElement} */ (
+      /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
+    ).value,
+    "draft-only",
+  );
+  assert.deepEqual(scrollCalls.at(-1), { top: 280, behavior: "auto" });
+
+  clickButton(target, '[aria-label="Close filters"]');
+  await settlePromises();
+  assert.equal(target.ownerDocument.activeElement, metadataChip);
+  assert.equal(harness.requests.length, 1);
+  assert.equal(harness.currentSearchUrl(), originalUrl);
+  browserWindow.matchMedia = previousMatchMedia;
+
+  await unmountFromDocument(component, target);
+});
+
+void test("closing after a chip opener disappears falls back to the Filters button", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl("http://localhost/test-results?families=snap");
+  harness.setHandler(() => Promise.resolve(makePage([])));
+  const { component, target } = mountInDocument();
+  await settlePromises();
+  const chip = [
+    ...target.querySelectorAll(".applied-filters button[aria-label]"),
+  ].find(
+    (item) =>
+      item.getAttribute("aria-label") === 'Open Family filter: ["snap"]',
+  );
+  assert.ok(chip);
+  /** @type {HTMLElement} */ (/** @type {unknown} */ (chip)).click();
+  await settlePromises();
+  assert.equal(
+    target.ownerDocument.activeElement,
+    target.querySelector('[name="families"]'),
+  );
+
+  harness.resetSearchUrl("http://localhost/test-results");
+  await settlePromises();
+  assert.equal(chip.isConnected, false);
+  clickButton(target, '[aria-label="Close filters"]');
+  await settlePromises();
+  assert.equal(
+    target.ownerDocument.activeElement,
+    target.querySelector('button[aria-controls="test-result-filter-drawer"]'),
+  );
+
+  await unmountFromDocument(component, target);
+});
+
+void test("invalid Search URLs suppress applied filter chips", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl(
+    "http://localhost/test-results?families=snap&from_date=invalid",
+  );
+  const { component, target } = mountInDocument();
+  await settlePromises();
+  assert.ok(target.querySelector('[role="alert"]'));
+  assert.equal(target.querySelector(".applied-filters"), null);
+  assert.equal(harness.requests.length, 0);
+  await unmountFromDocument(component, target);
+});
+
+void test("Search request 401 distinguishes unauthenticated users and returns to the current URL", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl(
+    "http://localhost/test-results?page=2&page_size=25&families=snap",
+  );
+  const SearchFetchError = harness.FetchError;
+  harness.setHandler(() =>
+    Promise.reject(
+      new SearchFetchError("FetchError", 401, /** @type {Response} */ ({})),
+    ),
+  );
+  harness.setAuthHandler(() => Promise.resolve("unauthenticated"));
+  const currentUrl = harness.currentSearchUrl();
+  const { component, target } = mountInDocument();
+  await settlePromises();
+
+  assert.match(target.textContent, /need to be logged in/i);
+  const link = /** @type {HTMLAnchorElement | null} */ (
+    target.querySelector(".login-link")
+  );
+  assert.ok(link);
+  assert.equal(
+    link.href,
+    `http://localhost:30000/v1/auth/saml/login?return_to=${encodeURIComponent(currentUrl)}`,
+  );
+  assert.equal(harness.authChecks.length, 1);
+  assert.equal(target.querySelector(".retry-button"), null);
+  assert.equal(target.querySelector(".pager"), null);
+
+  await unmountFromDocument(component, target);
+});
+
+void test("authenticated Search 403 is forbidden and can be retried", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl();
+  const SearchFetchError = harness.FetchError;
+  let requests = 0;
+  harness.setHandler(() => {
+    requests += 1;
+    return requests === 1
+      ? Promise.reject(
+          new SearchFetchError("FetchError", 403, /** @type {Response} */ ({})),
+        )
+      : Promise.resolve(makePage([makeRow(3, "after-forbidden-retry")]));
+  });
+  harness.setAuthHandler(() => Promise.resolve("authenticated"));
+  const { component, target } = mountInDocument();
+  await settlePromises();
+
+  assert.match(target.textContent, /don't have permission/i);
+  assert.equal(target.querySelector(".login-link"), null);
+  assert.ok(target.querySelector(".retry-button"));
+  assert.equal(harness.authChecks.length, 1);
+  clickButton(target, ".retry-button");
+  await settlePromises();
+  assert.equal(requests, 2);
+  assert.match(target.textContent, /after-forbidden-retry/);
+  assert.equal(target.querySelector(".retry-button"), null);
+
+  await unmountFromDocument(component, target);
+});
+
+void test("Search session-check failure is distinct and retryable", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl();
+  const SearchFetchError = harness.FetchError;
+  let requests = 0;
+  harness.setHandler(() => {
+    requests += 1;
+    return requests === 1
+      ? Promise.reject(
+          new SearchFetchError("FetchError", 401, /** @type {Response} */ ({})),
+        )
+      : Promise.resolve(makePage([]));
+  });
+  harness.setAuthHandler(() => Promise.resolve("unknown"));
+  const { component, target } = mountInDocument();
+  await settlePromises();
+
+  assert.match(target.textContent, /couldn't verify your session/i);
+  assert.ok(target.querySelector(".retry-button"));
+  clickButton(target, ".retry-button");
+  await settlePromises();
+  assert.equal(requests, 2);
+  assert.equal(harness.authChecks.length, 1);
+  assert.equal(target.querySelector(".retry-button"), null);
+  assert.match(target.textContent, /Showing 0–0 of 0 results/);
+
+  await unmountFromDocument(component, target);
+});
+
+void test("Search 5xx and malformed result responses remain retryable request errors", async () => {
+  assert.ok(harness);
+  const SearchFetchError = harness.FetchError;
+  const failures = [
+    () =>
+      Promise.reject(
+        new SearchFetchError(
+          "UnexpectedFetchError",
+          503,
+          /** @type {Response} */ ({}),
+        ),
+      ),
+    () =>
+      Promise.resolve({ limit: 50, offset: 0, count: 0, test_results: null }),
+  ];
+  for (const fail of failures) {
+    harness.resetApi();
+    harness.resetAuth();
+    harness.resetSearchUrl();
+    let attempts = 0;
+    harness.setHandler(() => {
+      attempts += 1;
+      return attempts === 1 ? fail() : Promise.resolve(makePage([]));
+    });
+    const { component, target } = mountInDocument();
+    await settlePromises();
+    assert.match(target.textContent, /could not be loaded/i);
+    assert.ok(target.querySelector(".retry-button"));
+    clickButton(target, ".retry-button");
+    await settlePromises();
+    assert.equal(attempts, 2);
+    assert.equal(harness.authChecks.length, 0);
+    assert.match(target.textContent, /Showing 0–0 of 0 results/);
+    await unmountFromDocument(component, target);
+  }
+});
+
+void test("stale Search 401 session checks cannot replace a newer URL result", async () => {
+  assert.ok(harness);
+  const authCheck = deferred();
+  let sessionCheckStarted = false;
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl("http://localhost/test-results?page=1&page_size=25");
+  const SearchFetchError = harness.FetchError;
+  harness.setHandler((path) => {
+    const offset = Number(
+      new URL(path, "http://localhost/").searchParams.get("offset"),
+    );
+    return offset === 0
+      ? Promise.reject(
+          new SearchFetchError("FetchError", 401, /** @type {Response} */ ({})),
+        )
+      : Promise.resolve(
+          makePage([makeRow(75, "active-newer-url")], {
+            limit: 25,
+            offset,
+            count: 50,
+          }),
+        );
+  });
+  harness.setAuthHandler(() => {
+    sessionCheckStarted = true;
+    return authCheck.promise;
+  });
+  const { component, target } = mountInDocument();
+  await settlePromises();
+  assert.equal(sessionCheckStarted, true);
+
+  harness.resetSearchUrl("http://localhost/test-results?page=2&page_size=25");
+  await settlePromises();
+  assert.match(target.textContent, /active-newer-url/);
+  authCheck.resolve("unauthenticated");
+  await settlePromises();
+  assert.match(target.textContent, /active-newer-url/);
+  assert.doesNotMatch(target.textContent, /need to be logged in/i);
+  assert.equal(target.querySelector(".login-link"), null);
+
   await unmountFromDocument(component, target);
 });
