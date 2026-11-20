@@ -20,13 +20,13 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import event
+from sqlalchemy import delete, event
 from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
 from test_observer.common.config import MAX_RESULT_PAGE_LIMIT
 from test_observer.common.enums import Permission
-from test_observer.data_access.models import Environment, IssueTestResultAttachment, TestCase, TestResult
+from test_observer.data_access.models import Environment, IssueTestResultAttachment, TestCase, TestExecution, TestResult
 from test_observer.data_access.models_enums import TestExecutionStatus, TestResultStatus
 from tests.conftest import override_permissions
 from tests.data_generator import DataGenerator
@@ -228,9 +228,32 @@ def test_search_page_response_is_compact_and_does_not_select_detail_fields(
     assert len(body["test_results"]) == 1
     row = body["test_results"][0]
     assert set(row) == {"test_result", "test_execution", "artefact", "artefact_build"}
-    assert set(row["test_result"]) == {"id", "created_at", "name", "category", "status"}
+    assert set(row["test_result"]) == {
+        "id",
+        "created_at",
+        "name",
+        "category",
+        "template_id",
+        "status",
+        "issues",
+    }
     assert row["test_result"]["name"].startswith("search-page-case-")
     assert row["test_result"]["category"] == "search-page-category"
+    assert row["test_result"]["template_id"] == ""
+    assert row["test_result"]["issues"] == []
+    assert set(row["test_execution"]) == {
+        "id",
+        "status",
+        "environment",
+        "test_plan",
+        "rerun_is_requested",
+        "execution_is_latest",
+        "execution_metadata",
+    }
+    assert row["test_execution"]["status"] == "NOT_STARTED"
+    assert row["test_execution"]["rerun_is_requested"] is False
+    assert row["test_execution"]["execution_is_latest"] is True
+    assert row["test_execution"]["execution_metadata"] == []
     assert row["test_execution"]["environment"]["name"].startswith("search-page-env-")
     assert set(row["test_execution"]["environment"]) == {"name"}
     assert row["test_execution"]["test_plan"] == "search-page-plan"
@@ -240,6 +263,9 @@ def test_search_page_response_is_compact_and_does_not_select_detail_fields(
         "version": "1.2.3",
         "track": "stable",
         "family": "snap",
+        "stage": "beta",
+        "archived": False,
+        "reviewers": [],
     }
     assert row["artefact"]["name"].startswith("search-page-artefact-")
     assert row["artefact_build"] == {"architecture": "arm64"}
@@ -248,13 +274,54 @@ def test_search_page_response_is_compact_and_does_not_select_detail_fields(
     assert statements
     assert all("io_log" not in statement for statement in statements)
     assert all("comment" not in statement for statement in statements)
-    assert len(statements) == 2
     count_statement = next(statement for statement in statements if "count(" in statement)
-    page_statement = next(statement for statement in statements if "count(" not in statement)
     assert "from test_result" in count_statement
     assert " join " not in count_statement
-    assert "io_log" not in page_statement
-    assert "comment" not in page_statement
+    assert all("email" not in statement for statement in statements)
+
+
+def test_search_page_flags_survive_execution_deletion_after_page_query(
+    test_client: TestClient,
+    db_session: Session,
+    generator: DataGenerator,
+):
+    result, _issue_id, _reviewer_id, _unique = _create_advanced_search_result(generator)
+    execution_id = result.test_execution_id
+    deletion_happened = False
+
+    def delete_execution_after_page_select(
+        connection: Connection,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        nonlocal deletion_happened
+        lowered_statement = statement.lower()
+        if (
+            not deletion_happened
+            and lowered_statement.lstrip().startswith("select")
+            and "from test_result" in lowered_statement
+            and " limit " in lowered_statement
+        ):
+            deletion_happened = True
+            connection.execute(delete(TestExecution).where(TestExecution.id == execution_id))
+
+    connection = db_session.connection()
+    event.listen(connection, "after_cursor_execute", delete_execution_after_page_select)
+    try:
+        with override_permissions(Permission.view_test):
+            response = test_client.get(SEARCH_PAGE_ENDPOINT)
+    finally:
+        event.remove(connection, "after_cursor_execute", delete_execution_after_page_select)
+
+    assert deletion_happened
+    assert response.status_code == 200
+    row = next(row for row in response.json()["test_results"] if row["test_result"]["id"] == result.id)
+    assert row["test_execution"]["id"] == execution_id
+    assert row["test_execution"]["rerun_is_requested"] is True
+    assert row["test_execution"]["execution_is_latest"] is False
 
 
 def test_search_page_details_endpoint_requires_permission_and_valid_ids(
@@ -291,7 +358,15 @@ def test_search_page_details_are_lazy_and_return_only_modal_data(
     assert table_response.status_code == 200
     table_body = table_response.json()
     row = next(row for row in table_body["test_results"] if row["test_result"]["id"] == result.id)
-    assert set(row["test_result"]) == {"id", "created_at", "name", "category", "status"}
+    assert set(row["test_result"]) == {
+        "id",
+        "created_at",
+        "name",
+        "category",
+        "template_id",
+        "status",
+        "issues",
+    }
     assert "io_log" not in table_response.text
     assert "comment" not in table_response.text
     assert io_log not in table_response.text
@@ -361,7 +436,7 @@ def test_search_page_can_omit_count(
 
     assert response.status_code == 200
     assert response.json()["count"] is None
-    assert len(statements) == 1
+    assert statements
     assert all("count(" not in statement for statement in statements)
 
 
@@ -670,6 +745,16 @@ def test_search_page_supports_all_advanced_filters_and_empty_stage(
     assert response.status_code == 200
     assert response.json()["count"] == 1
     assert [row["test_result"]["id"] for row in response.json()["test_results"]] == [result.id]
+    row = response.json()["test_results"][0]
+    assert row["test_result"]["template_id"] == f"template-{unique}"
+    assert row["test_result"]["issues"] == [{"id": issue_id, "key": f"advanced-{unique}", "title": "there is a bug"}]
+    assert row["test_execution"]["status"] == "PASSED"
+    assert row["test_execution"]["rerun_is_requested"] is True
+    assert row["test_execution"]["execution_is_latest"] is False
+    assert row["test_execution"]["execution_metadata"] == [{"category": "device:🌱", "value": "arm64, revision: 1"}]
+    assert row["artefact"]["stage"] == ""
+    assert row["artefact"]["archived"] is True
+    assert row["artefact"]["reviewers"] == [{"id": reviewer_id, "name": "John Doe", "launchpad_handle": "jd"}]
     assert without_empty_stage.status_code == 200
     assert without_empty_stage.json()["count"] == 1
 
@@ -694,6 +779,115 @@ def test_search_page_combines_custom_family_with_advanced_filters(
     assert response.status_code == excluded.status_code == 200
     assert [row["test_result"]["id"] for row in response.json()["test_results"]] == [result.id]
     assert excluded.json()["count"] == 0
+
+
+def test_search_page_sorts_compact_summary_arrays_deterministically(
+    test_client: TestClient,
+    db_session: Session,
+    generator: DataGenerator,
+):
+    unique = uuid4().hex
+    reviewers = [
+        generator.gen_user(
+            name="Zulu Reviewer",
+            launchpad_handle="zulu",
+            email=f"zulu-{unique}@example.com",
+        ),
+        generator.gen_user(
+            name="alpha reviewer",
+            launchpad_handle=None,
+            email=f"alpha-lower-{unique}@example.com",
+        ),
+        generator.gen_user(
+            name="Alpha Reviewer",
+            launchpad_handle="alpha",
+            email=f"alpha-upper-{unique}@example.com",
+        ),
+    ]
+    artefact = generator.gen_artefact(
+        name=f"summary-sort-artefact-{unique}",
+        stage="candidate",
+        archived=True,
+        reviewers=[reviewers[0], reviewers[2], reviewers[1]],
+    )
+    build = generator.gen_artefact_build(artefact)
+    environment = generator.gen_environment(name=f"summary-sort-env-{unique}")
+    test_case = generator.gen_test_case(
+        name=f"summary-sort-case-{unique}",
+        template_id=f"template-{unique}",
+    )
+    execution = generator.gen_test_execution(
+        build,
+        environment,
+        status=TestExecutionStatus.FAILED,
+        execution_metadata={"z-category": ["z-value", "a-value"], "a-category": ["b-value"]},
+    )
+    result = generator.gen_test_result(test_case, execution, comment="private comment", io_log="private log")
+    issues = [
+        generator.gen_issue(key=f"z-key-{unique}", title="Z title"),
+        generator.gen_issue(key=f"b-key-{unique}", project=f"z-project-{unique}", title="Z title"),
+        generator.gen_issue(key=f"b-key-{unique}", project=f"a-project-{unique}", title="A title"),
+        generator.gen_issue(key=f"a-key-{unique}", title="A title"),
+    ]
+    for issue in issues:
+        db_session.add(IssueTestResultAttachment(issue=issue, test_result=result))
+    db_session.flush()
+
+    statements: list[str] = []
+
+    def capture_select(
+        _connection: Connection,
+        _cursor: object,
+        statement: str,
+        _parameters: object,
+        _context: object,
+        _executemany: bool,
+    ) -> None:
+        if statement.lstrip().lower().startswith("select"):
+            statements.append(statement.lower())
+
+    connection = db_session.connection()
+    event.listen(connection, "before_cursor_execute", capture_select)
+    try:
+        with override_permissions(Permission.view_test):
+            response = test_client.get(SEARCH_PAGE_ENDPOINT, params={"template_ids": f"template-{unique}"})
+    finally:
+        event.remove(connection, "before_cursor_execute", capture_select)
+
+    assert response.status_code == 200
+    rows = response.json()["test_results"]
+    assert len(rows) == 1
+    row = rows[0]
+    assert row["test_result"]["id"] == result.id
+    assert row["test_result"]["issues"] == [
+        {"id": issues[3].id, "key": f"a-key-{unique}", "title": "A title"},
+        {"id": issues[2].id, "key": f"b-key-{unique}", "title": "A title"},
+        {"id": issues[1].id, "key": f"b-key-{unique}", "title": "Z title"},
+        {"id": issues[0].id, "key": f"z-key-{unique}", "title": "Z title"},
+    ]
+    assert row["test_execution"]["status"] == "FAILED"
+    assert row["test_execution"]["rerun_is_requested"] is False
+    assert row["test_execution"]["execution_is_latest"] is True
+    assert row["test_execution"]["execution_metadata"] == [
+        {"category": "a-category", "value": "b-value"},
+        {"category": "z-category", "value": "a-value"},
+        {"category": "z-category", "value": "z-value"},
+    ]
+    assert row["artefact"]["stage"] == "candidate"
+    assert row["artefact"]["archived"] is True
+    assert row["artefact"]["reviewers"] == [
+        {
+            "id": reviewer.id,
+            "name": reviewer.name,
+            "launchpad_handle": reviewer.launchpad_handle,
+        }
+        for reviewer in sorted(reviewers, key=lambda item: (item.name.casefold(), item.id))
+    ]
+    assert "private comment" not in response.text
+    assert "private log" not in response.text
+    assert statements
+    for detail_only_field in ("io_log", "comment", "source", "project", "url", "email"):
+        assert all(detail_only_field not in statement for statement in statements)
 
 
 def test_search_page_empty_stage_is_distinct_from_omitted_filter(
@@ -921,3 +1115,26 @@ def test_search_page_openapi_documents_lazy_details_endpoint(test_client: TestCl
         operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
         == "#/components/schemas/SearchPageDetailsResponse"
     )
+
+
+def test_search_page_openapi_documents_compact_row_summaries(test_client: TestClient):
+    response = test_client.get("/openapi.json")
+    assert response.status_code == 200
+    schemas = response.json()["components"]["schemas"]
+
+    test_result_fields = schemas["SearchPageTestResult"]["properties"]
+    assert {"template_id", "issues"} <= test_result_fields.keys()
+    assert schemas["SearchPageIssueSummary"]["required"] == ["id", "key", "title"]
+
+    execution_fields = schemas["SearchPageTestExecution"]["properties"]
+    assert {
+        "status",
+        "rerun_is_requested",
+        "execution_is_latest",
+        "execution_metadata",
+    } <= execution_fields.keys()
+    assert schemas["SearchPageExecutionMetadata"]["required"] == ["category", "value"]
+
+    artefact_fields = schemas["SearchPageArtefact"]["properties"]
+    assert {"stage", "archived", "reviewers"} <= artefact_fields.keys()
+    assert schemas["SearchPageReviewer"]["required"] == ["id", "name", "launchpad_handle"]

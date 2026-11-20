@@ -27,22 +27,45 @@ from test_observer.data_access.models_enums import (
 )
 
 
+class SearchPageIssueSummary(BaseModel):
+    id: int
+    key: str
+    title: str
+
+
 class SearchPageTestResult(BaseModel):
     id: int
     created_at: datetime
     name: str
     category: str
+    template_id: str
     status: TestResultStatus
+    issues: list[SearchPageIssueSummary]
 
 
 class SearchPageEnvironment(BaseModel):
     name: str
 
 
+class SearchPageExecutionMetadata(BaseModel):
+    category: str
+    value: str
+
+
 class SearchPageTestExecution(BaseModel):
     id: int
+    status: TestExecutionStatus
     environment: SearchPageEnvironment
     test_plan: str
+    rerun_is_requested: bool
+    execution_is_latest: bool
+    execution_metadata: list[SearchPageExecutionMetadata]
+
+
+class SearchPageReviewer(BaseModel):
+    id: int
+    name: str
+    launchpad_handle: str | None
 
 
 class SearchPageArtefact(BaseModel):
@@ -51,6 +74,9 @@ class SearchPageArtefact(BaseModel):
     version: str
     track: str
     family: str
+    stage: str
+    archived: bool
+    reviewers: list[SearchPageReviewer]
 
 
 class SearchPageArtefactBuild(BaseModel):

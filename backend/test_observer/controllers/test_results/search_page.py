@@ -40,11 +40,12 @@ from test_observer.data_access.models import (
     TestExecutionMetadata,
     TestPlan,
     TestResult,
+    User,
 )
 from test_observer.data_access.models_enums import TestExecutionStatus, TestResultStatus
 from test_observer.data_access.setup import get_db
 
-from .filter_test_results import filter_test_results
+from .filter_test_results import filter_test_results, newer_execution_exists, rerun_request_exists
 from .search_page_models import (
     SearchPageArtefact,
     SearchPageArtefactBuild,
@@ -56,6 +57,9 @@ from .search_page_models import (
     SearchPageDetailsTestExecution,
     SearchPageDetailsTestResult,
     SearchPageEnvironment,
+    SearchPageExecutionMetadata,
+    SearchPageIssueSummary,
+    SearchPageReviewer,
     SearchPageTestExecution,
     SearchPageTestResult,
     TestResultSearchPage,
@@ -310,9 +314,23 @@ def get_test_results_search_page(
     if include_count:
         count = db.execute(count_query).scalar_one()
 
+    rerun_flag = (
+        select(rerun_request_exists())
+        .select_from(TestExecution)
+        .where(TestExecution.id == TestResult.test_execution_id)
+        .correlate(TestResult)
+        .scalar_subquery()
+    )
+    latest_flag = (
+        select(~newer_execution_exists())
+        .select_from(TestExecution)
+        .where(TestExecution.id == TestResult.test_execution_id)
+        .correlate(TestResult)
+        .scalar_subquery()
+    )
     stmt = (
         filter_test_results(
-            select(TestResult),
+            select(TestResult, rerun_flag, latest_flag),
             filters.model_copy(update={"offset": offset, "limit": limit}),
         )
         .options(
@@ -328,11 +346,13 @@ def get_test_results_search_page(
                 TestCase.id,
                 TestCase.name,
                 TestCase.category,
+                TestCase.template_id,
                 raiseload=True,
             ),
             joinedload(TestResult.test_execution)
             .load_only(
                 TestExecution.id,
+                TestExecution.status,
                 TestExecution.artefact_build_id,
                 TestExecution.environment_id,
                 TestExecution.test_plan_id,
@@ -362,13 +382,47 @@ def get_test_results_search_page(
                 Artefact.version,
                 Artefact.track,
                 Artefact.family,
+                Artefact.stage,
+                Artefact.archived,
+                raiseload=True,
+            ),
+            joinedload(TestResult.test_execution)
+            .selectinload(TestExecution.execution_metadata)
+            .load_only(
+                TestExecutionMetadata.id,
+                TestExecutionMetadata.category,
+                TestExecutionMetadata.value,
+                raiseload=True,
+            ),
+            joinedload(TestResult.test_execution)
+            .joinedload(TestExecution.artefact_build)
+            .joinedload(ArtefactBuild.artefact)
+            .selectinload(Artefact.reviewers)
+            .load_only(
+                User.id,
+                User.name,
+                User.launchpad_handle,
+                raiseload=True,
+            ),
+            selectinload(TestResult.issue_attachments)
+            .load_only(
+                IssueTestResultAttachment.id,
+                IssueTestResultAttachment.test_result_id,
+                IssueTestResultAttachment.issue_id,
+                raiseload=True,
+            )
+            .selectinload(IssueTestResultAttachment.issue)
+            .load_only(
+                Issue.id,
+                Issue.key,
+                Issue.title,
                 raiseload=True,
             ),
             raiseload("*"),
         )
         .order_by(desc(TestResult.created_at), desc(TestResult.id))
     )
-    results = db.execute(stmt).scalars().all()
+    results = db.execute(stmt).all()
 
     return TestResultSearchPage(
         count=count,
@@ -381,14 +435,36 @@ def get_test_results_search_page(
                     created_at=result.created_at,
                     name=result.test_case.name,
                     category=result.test_case.category,
+                    template_id=result.test_case.template_id,
                     status=result.status,
+                    issues=[
+                        SearchPageIssueSummary(
+                            id=attachment.issue.id,
+                            key=attachment.issue.key,
+                            title=attachment.issue.title,
+                        )
+                        for attachment in sorted(
+                            result.issue_attachments,
+                            key=lambda item: (item.issue.key, item.issue.title, item.issue.id),
+                        )
+                    ],
                 ),
                 test_execution=SearchPageTestExecution(
                     id=result.test_execution.id,
+                    status=result.test_execution.status,
                     environment=SearchPageEnvironment(
                         name=result.test_execution.environment.name,
                     ),
                     test_plan=result.test_execution.test_plan.name,
+                    rerun_is_requested=rerun_is_requested,
+                    execution_is_latest=execution_is_latest,
+                    execution_metadata=[
+                        SearchPageExecutionMetadata(category=metadata.category, value=metadata.value)
+                        for metadata in sorted(
+                            result.test_execution.execution_metadata,
+                            key=lambda item: (item.category, item.value),
+                        )
+                    ],
                 ),
                 artefact=SearchPageArtefact(
                     id=result.test_execution.artefact_build.artefact.id,
@@ -396,12 +472,25 @@ def get_test_results_search_page(
                     version=result.test_execution.artefact_build.artefact.version,
                     track=result.test_execution.artefact_build.artefact.track,
                     family=result.test_execution.artefact_build.artefact.family,
+                    stage=result.test_execution.artefact_build.artefact.stage,
+                    archived=result.test_execution.artefact_build.artefact.archived,
+                    reviewers=[
+                        SearchPageReviewer(
+                            id=reviewer.id,
+                            name=reviewer.name,
+                            launchpad_handle=reviewer.launchpad_handle,
+                        )
+                        for reviewer in sorted(
+                            result.test_execution.artefact_build.artefact.reviewers,
+                            key=lambda item: (item.name.casefold(), item.id),
+                        )
+                    ],
                 ),
                 artefact_build=SearchPageArtefactBuild(
                     architecture=result.test_execution.artefact_build.architecture,
                 ),
             )
-            for result in results
+            for result, rerun_is_requested, execution_is_latest in results
         ],
     )
 
