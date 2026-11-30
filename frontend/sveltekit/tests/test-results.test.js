@@ -359,10 +359,7 @@ void test("loads the first server page and preserves server row order", async ()
   const region = target.querySelector(".results-page");
   assert.ok(region);
   assert.equal(region.getAttribute("aria-busy"), "false");
-  assert.equal(
-    target.querySelector("h1")?.textContent.trim(),
-    "Search Results (WIP)",
-  );
+  assert.equal(target.querySelector("h1")?.textContent.trim(), "Search");
   const grid = target.querySelector(".sv-grid-root");
   assert.ok(grid, target.innerHTML);
   const gridShell = target.querySelector(".sv-grid-shell");
@@ -1138,6 +1135,34 @@ void test("filter drawer keeps results visible and requires explicit Search to a
   assert.equal(toggle.getAttribute("aria-haspopup"), "dialog");
   assert.equal(toggle.getAttribute("aria-expanded"), "true");
   assert.equal(dialog.contains(target.ownerDocument.activeElement), true);
+  assert.equal(dialog.querySelector('button[type="submit"]'), null);
+  assert.deepEqual(
+    [...dialog.querySelectorAll(".filter-panel-body > *")].map(
+      (group) =>
+        group.getAttribute("data-search-filter-key") ??
+        group.querySelector("h3")?.textContent.trim(),
+    ),
+    [
+      "Created",
+      "families",
+      "artefacts",
+      "artefact_stages",
+      "artefact_is_archived",
+      "test_cases",
+      "test_execution_statuses",
+      "rerun_is_requested",
+      "execution_is_latest",
+      "test_result_statuses",
+      "artefact_tracks",
+      "artefact_versions",
+      "environments",
+      "test_plans",
+      "template_ids",
+      "issues",
+      "reviewer_ids",
+      "execution_metadata",
+    ],
+  );
 
   const visibleRows = target.querySelectorAll("tbody tr.sv-grid-row");
   assert.ok(visibleRows.length > 0);
@@ -1232,7 +1257,23 @@ void test("filter drawer keeps results visible and requires explicit Search to a
     "draft-only",
     "closing preserves the unsubmitted draft",
   );
-  clickButton(target, '.filter-form button[type="submit"]');
+  const statusChoice = /** @type {HTMLInputElement} */ (
+    /** @type {unknown} */ (
+      dialog.querySelector('[name="test_result_statuses"][value="FAILED"]')
+    )
+  );
+  assert.equal(statusChoice.type, "checkbox");
+  statusChoice.checked = true;
+  dispatchBrowserEvent(statusChoice, "change");
+  const createdFrom = /** @type {HTMLInputElement} */ (
+    /** @type {unknown} */ (dialog.querySelector('[name="from_date"]'))
+  );
+  assert.equal(createdFrom.type, "datetime-local");
+  createdFrom.value = "2026-01-02T03:04";
+  dispatchBrowserEvent(createdFrom, "input");
+  await settlePromises();
+  assert.equal(harness.requests.length, 1);
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
   assert.equal(harness.requests.length, 2);
   const appliedUrl = new URL(harness.currentSearchUrl());
@@ -1241,6 +1282,11 @@ void test("filter drawer keeps results visible and requires explicit Search to a
   assert.equal(appliedUrl.searchParams.get("families"), "snap");
   assert.deepEqual(appliedUrl.searchParams.getAll("artefact_stages"), ["edge"]);
   assert.deepEqual(appliedUrl.searchParams.getAll("artefacts"), ["draft-only"]);
+  assert.equal(appliedUrl.searchParams.get("test_result_statuses"), "FAILED");
+  assert.equal(
+    appliedUrl.searchParams.get("from_date"),
+    "2026-01-02T03:04:00Z",
+  );
   assert.equal(toggle.getAttribute("aria-expanded"), "false");
   assert.equal(
     target.ownerDocument.activeElement,
@@ -1431,14 +1477,17 @@ void test("an unfiltered Search page reuses layout families for draft validation
 
   openFilterDrawer(target);
   await settlePromises();
-  const familyInput = target.querySelector('[name="families"]');
+  const familyInput = target.querySelector(
+    '[name="families"][value="future-family"]',
+  );
   assert.ok(familyInput);
-  const textarea = /** @type {HTMLTextAreaElement} */ (
+  const checkbox = /** @type {HTMLInputElement} */ (
     /** @type {unknown} */ (familyInput)
   );
-  textarea.value = "future-family";
-  dispatchBrowserEvent(textarea, "input");
-  clickButton(target, '.filter-form button[type="submit"]');
+  checkbox.checked = true;
+  dispatchBrowserEvent(checkbox, "change");
+  await settlePromises();
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
 
   const searchRequests = harness.requests.filter(({ path }) =>
@@ -1769,7 +1818,7 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
     "old",
   );
 
-  clickButton(target, '.filter-form button[type="submit"]');
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
   assert.equal(harness.requests.length, 2);
   let appliedUrl = new URL(harness.currentSearchUrl());
@@ -1782,16 +1831,9 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
 
   clickButton(target, ".clear-all-button");
   await settlePromises();
-  assert.equal(harness.requests.length, 2, "Clear all only changes the draft");
-  assert.equal(
-    new URL(harness.currentSearchUrl()).searchParams.get("artefacts"),
-    "new",
-  );
+  assert.equal(harness.requests.length, 3, "Clear all applies immediately");
   assert.equal(input.value, "");
-  assert.match(target.textContent, /Changes not applied/);
-  clickButton(target, '.filter-form button[type="submit"]');
-  await settlePromises();
-  assert.equal(harness.requests.length, 3);
+  assert.doesNotMatch(target.textContent, /Changes not applied/);
   appliedUrl = new URL(harness.currentSearchUrl());
   assert.equal(appliedUrl.searchParams.get("page"), "1");
   assert.equal(appliedUrl.searchParams.get("page_size"), "25");
@@ -1905,7 +1947,7 @@ void test("filter drafts preserve exact values with commas, whitespace, and line
   await settlePromises();
   assert.equal(harness.requests.length, 1, "editing drafts must not fetch");
 
-  clickButton(target, '.filter-form button[type="submit"]');
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
   assert.equal(harness.requests.length, 2);
   const expectedValues = [
@@ -2106,7 +2148,7 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   }
   await settlePromises();
   clickButton(target, '.metadata-control button[type="button"]');
-  clickButton(target, '.filter-form button[type="submit"]');
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
 
   const searchRequests = harness.requests.filter(({ path }) =>
@@ -2181,7 +2223,7 @@ void test("failed suggestions do not prevent exact filter editing and applying",
   );
   textarea.value = "exact artefact name";
   dispatchBrowserEvent(textarea, "input");
-  clickButton(target, '.filter-form button[type="submit"]');
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
 
   assert.deepEqual(
@@ -2230,7 +2272,7 @@ void test("editing another field preserves malformed advanced URL conditions unt
   );
   field.value = "new plan";
   dispatchBrowserEvent(field, "input");
-  clickButton(target, '.filter-form button[type="submit"]');
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
   assert.equal(
     searchRequests().length,
@@ -2240,8 +2282,6 @@ void test("editing another field preserves malformed advanced URL conditions unt
   assert.match(harness.currentSearchUrl(), /issues=any&issues=1/);
 
   clickButton(target, ".clear-all-button");
-  await settlePromises();
-  clickButton(target, '.filter-form button[type="submit"]');
   await settlePromises();
   assert.equal(
     searchRequests().length,

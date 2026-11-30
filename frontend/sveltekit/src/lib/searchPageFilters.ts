@@ -51,7 +51,8 @@ export interface ParsedSearchFilters {
   problems: string[];
 }
 
-const RESULT_STATUSES = new Set(["PASSED", "FAILED", "SKIPPED"]);
+export const SEARCH_RESULT_STATUSES = ["PASSED", "FAILED", "SKIPPED"] as const;
+const RESULT_STATUSES = new Set<string>(SEARCH_RESULT_STATUSES);
 const EXECUTION_STATUSES = new Set<TestExecutionStatus>([
   "NOT_STARTED",
   "NOT_TESTED",
