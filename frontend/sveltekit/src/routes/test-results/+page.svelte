@@ -202,6 +202,7 @@
     | "from_date"
     | "until_date";
   type TextListKey = Extract<DraftKey, SearchFilterListKey>;
+  type SelectionLookupKey = "artefacts" | "test_cases";
 
   function draftTextFor(filters: SearchFilters): Record<DraftKey, string> {
     return {
@@ -251,7 +252,7 @@
   let editedDraftKeys = $state<string[]>([]);
   let clearAllRequested = $state(false);
   let filterDrawerOpen = $state(false);
-  let artefactPickerGeneration = $state(0);
+  let selectionPickerGeneration = $state(0);
   let searchNavigationPending = $state(false);
   let filterDrawerTrigger: HTMLButtonElement | null = null;
   let filterDrawerBody: HTMLDivElement | null = null;
@@ -807,7 +808,7 @@
     stageEntryText = "";
     editedDraftKeys = [];
     clearAllRequested = true;
-    artefactPickerGeneration += 1;
+    selectionPickerGeneration += 1;
   }
 
   function addExactStage() {
@@ -1089,7 +1090,7 @@
     class:filter-group-highlighted={highlightedFilterKey === key}
   >
     <label for="filter-{key}">{label}</label>
-    {#if key === "environments" || key === "test_cases" || key === "test_plans"}
+    {#if key === "environments" || key === "test_plans"}
       <SearchSuggestionPicker
         field={key}
         families={draftFilters.families}
@@ -1105,6 +1106,33 @@
       bind:value={draftValues[key]}
       oninput={() => editDraft(key)}></textarea>
   </div>
+{/snippet}
+
+{#snippet selectionLookup(key: SelectionLookupKey, label: string)}
+  <section
+    class="filter-control"
+    data-search-filter-key={key}
+    class:filter-group-highlighted={highlightedFilterKey === key}
+    aria-labelledby="search-{key}-label"
+  >
+    <h3 id="search-{key}-label" class="control-label">{label}</h3>
+    {#key selectionPickerGeneration}
+      <SearchSuggestionPicker
+        field={key}
+        families={draftFilters.families}
+        onselect={(values) => addSuggestedValues(key, values)}
+        selection={{
+          values: draftFilters[key],
+          onremove: (value) => {
+            draftValues[key] = formatSearchFilterText(
+              draftFilters[key].filter((item) => item !== value),
+            );
+            editDraft(key);
+          },
+        }}
+      />
+    {/key}
+  </section>
 {/snippet}
 
 <svelte:head><title>Search | Test Observer</title></svelte:head>
@@ -1245,30 +1273,7 @@
 
       {@render choices("families", familyOptions)}
 
-      <section
-        class="filter-control"
-        data-search-filter-key="artefacts"
-        class:filter-group-highlighted={highlightedFilterKey === "artefacts"}
-        aria-labelledby="search-artefact-label"
-      >
-        <h3 id="search-artefact-label" class="control-label">Artefact</h3>
-        {#key artefactPickerGeneration}
-          <SearchSuggestionPicker
-            field="artefacts"
-            families={draftFilters.families}
-            onselect={(values) => addSuggestedValues("artefacts", values)}
-            selection={{
-              values: draftFilters.artefacts,
-              onremove: (value) => {
-                draftValues.artefacts = formatSearchFilterText(
-                  draftFilters.artefacts.filter((item) => item !== value),
-                );
-                editDraft("artefacts");
-              },
-            }}
-          />
-        {/key}
-      </section>
+      {@render selectionLookup("artefacts", "Artefact")}
 
       <fieldset
         class="filter-control advanced-control"
@@ -1331,7 +1336,7 @@
         </select>
       </label>
 
-      {@render textFilter("test_cases", "Test Case")}
+      {@render selectionLookup("test_cases", "Test Case")}
 
       <fieldset
         class="filter-control advanced-control"

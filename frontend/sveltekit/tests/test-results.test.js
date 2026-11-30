@@ -255,16 +255,16 @@ function clickButton(target, selector) {
   /** @type {HTMLButtonElement} */ (/** @type {unknown} */ (button)).click();
 }
 
-/** @param {ReturnType<typeof mountInDocument>["target"]} target @param {string} value */
-async function addExactArtefact(target, value) {
+/** @param {ReturnType<typeof mountInDocument>["target"]} target @param {string} field @param {string} value */
+async function addExactLookupValue(target, field, value) {
   const input = /** @type {HTMLInputElement} */ (
-    /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
+    /** @type {unknown} */ (target.querySelector(`[name="${field}"]`))
   );
   assert.ok(input);
   input.value = value;
   dispatchBrowserEvent(input, "input");
   await settlePromises();
-  const picker = target.querySelector('[data-suggestion-field="artefacts"]');
+  const picker = target.querySelector(`[data-suggestion-field="${field}"]`);
   const add = [...(picker?.querySelectorAll("button") ?? [])].find(
     (button) => button.textContent.trim() === "Add exact value",
   );
@@ -273,11 +273,21 @@ async function addExactArtefact(target, value) {
   await settlePromises();
 }
 
+/** @param {ReturnType<typeof mountInDocument>["target"]} target @param {string} value */
+async function addExactArtefact(target, value) {
+  await addExactLookupValue(target, "artefacts", value);
+}
+
+/** @param {ReturnType<typeof mountInDocument>["target"]} target @param {string} field */
+function selectedLookupValues(target, field) {
+  return [
+    ...target.querySelectorAll(`[aria-label="Selected ${field}"] li > span`),
+  ].map((item) => item.textContent);
+}
+
 /** @param {ReturnType<typeof mountInDocument>["target"]} target */
 function selectedArtefacts(target) {
-  return [
-    ...target.querySelectorAll('[aria-label="Selected artefacts"] li > span'),
-  ].map((item) => item.textContent);
+  return selectedLookupValues(target, "artefacts");
 }
 
 /** @param {{querySelector: (selector: string) => unknown}} target */
@@ -1910,15 +1920,17 @@ void test("reordering equivalent list filters does not show unapplied changes", 
   await unmountFromDocument(component, target);
 });
 
-void test("filter drafts preserve exact values with commas, whitespace, and line breaks", async () => {
+void test("the Test Case editor preserves exact values and applies only selected values", async () => {
   assert.ok(harness);
   harness.resetApi();
-  harness.resetSearchUrl();
+  harness.resetSearchUrl(
+    "http://localhost/test-results?page=2&page_size=25&test_cases=line%20one%0Aline%20two",
+  );
   harness.setHandler((path) => {
     const params = new URL(path, "http://localhost/").searchParams;
     const limit = Number(params.get("limit"));
     const offset = Number(params.get("offset"));
-    return Promise.resolve(makePage([], { limit, offset, count: 0 }));
+    return Promise.resolve(makePage([], { limit, offset, count: 80 }));
   });
   const { component, target } = mountInDocument();
   await settlePromises();
@@ -1926,21 +1938,32 @@ void test("filter drafts preserve exact values with commas, whitespace, and line
 
   openFilterDrawer(target);
   await settlePromises();
-  const testCaseInput = target.querySelector('[name="test_cases"]');
-  assert.ok(testCaseInput);
-  assert.ok(browserWindow);
-  const textarea = /** @type {HTMLTextAreaElement} */ (
-    /** @type {unknown} */ (testCaseInput)
+  const editor = '[data-search-filter-key="test_cases"]';
+  assert.equal(target.querySelector(`${editor} textarea`), null);
+  assert.deepEqual(selectedLookupValues(target, "test_cases"), [
+    "line one\nline two",
+  ]);
+  const input = /** @type {HTMLInputElement | null} */ (
+    /** @type {unknown} */ (
+      target.querySelector(`${editor} input[type="search"]`)
+    )
   );
-  textarea.value =
-    "one, two\n leading and trailing \nline one\\nline two\nliteral \\\\n text";
-  textarea.dispatchEvent(
-    /** @type {Event} */ (
-      /** @type {unknown} */ (
-        new browserWindow.Event("input", { bubbles: true })
-      )
-    ),
-  );
+  assert.ok(input);
+  input.value = "not added";
+  dispatchBrowserEvent(input, "input");
+  await settlePromises();
+  assert.doesNotMatch(target.textContent, /Changes not applied/);
+
+  for (const value of [
+    "one, two",
+    " leading and trailing ",
+    "literal \\n text",
+  ])
+    await addExactLookupValue(target, "test_cases", value);
+  assert.equal(target.ownerDocument.activeElement, input);
+  assert.equal(input.value, "");
+  input.value = "still not added";
+  dispatchBrowserEvent(input, "input");
   await settlePromises();
   assert.equal(harness.requests.length, 1, "editing drafts must not fetch");
 
@@ -1953,28 +1976,58 @@ void test("filter drafts preserve exact values with commas, whitespace, and line
     "literal \\n text",
     "one, two",
   ];
+  const applied = new URL(harness.currentSearchUrl()).searchParams;
+  assert.deepEqual(applied.getAll("test_cases"), expectedValues);
+  assert.equal(applied.get("page"), "1");
+  assert.equal(applied.get("page_size"), "25");
+  const request = new URL(harness.requests[1].path, "http://localhost/")
+    .searchParams;
+  assert.deepEqual(request.getAll("test_cases"), expectedValues);
+  assert.equal(request.get("offset"), "0");
+  assert.equal(request.get("limit"), "25");
+
+  harness.searchHistoryBack();
+  await settlePromises();
+  assert.deepEqual(selectedLookupValues(target, "test_cases"), [
+    "line one\nline two",
+  ]);
+  harness.searchHistoryForward();
+  await settlePromises();
+  assert.deepEqual(selectedLookupValues(target, "test_cases"), expectedValues);
+
+  openFilterDrawer(target);
+  await settlePromises();
+  const requestCount = harness.requests.length;
+  clickButton(target, `${editor} [aria-label="Remove selected one, two"]`);
+  await settlePromises();
+  assert.equal(target.ownerDocument.activeElement, input);
+  assert.deepEqual(selectedLookupValues(target, "test_cases"), [
+    " leading and trailing ",
+    "line one\nline two",
+    "literal \\n text",
+  ]);
   assert.deepEqual(
     new URL(harness.currentSearchUrl()).searchParams.getAll("test_cases"),
     expectedValues,
   );
-  assert.deepEqual(
-    new URL(harness.requests[1].path, "http://localhost/").searchParams.getAll(
-      "test_cases",
-    ),
-    expectedValues,
-  );
+  assert.equal(harness.requests.length, requestCount);
+  input.value = "discard on clear";
+  dispatchBrowserEvent(input, "input");
+  await settlePromises();
 
-  harness.searchHistoryBack();
+  clickButton(target, ".clear-all-button");
   await settlePromises();
-  harness.searchHistoryForward();
-  await settlePromises();
-  const restoredInput = target.querySelector('[name="test_cases"]');
-  assert.ok(restoredInput);
-  assert.equal(
-    /** @type {HTMLTextAreaElement} */ (/** @type {unknown} */ (restoredInput))
-      .value,
-    " leading and trailing \nline one\\nline two\nliteral \\\\n text\none, two",
+  assert.deepEqual(selectedLookupValues(target, "test_cases"), []);
+  const clearedInput = /** @type {HTMLInputElement | null} */ (
+    /** @type {unknown} */ (
+      target.querySelector(`${editor} input[type="search"]`)
+    )
   );
+  assert.ok(clearedInput);
+  assert.equal(clearedInput.value, "");
+  const cleared = new URL(harness.currentSearchUrl()).searchParams;
+  assert.equal(cleared.has("test_cases"), false);
+  assert.equal(cleared.get("page_size"), "25");
 
   await unmountFromDocument(component, target);
 });
@@ -1983,7 +2036,7 @@ void test("page-size changes preserve applied common filters", async () => {
   assert.ok(harness);
   harness.resetApi();
   harness.resetSearchUrl(
-    "http://localhost/test-results?page=2&page_size=25&families=deb&artefacts=kernel",
+    "http://localhost/test-results?page=2&page_size=25&families=deb&artefacts=kernel&test_cases=one%2C+two&test_cases=three&environments=lab&test_plans=smoke",
   );
   harness.setHandler((path) => {
     const params = new URL(path, "http://localhost/").searchParams;
@@ -2021,10 +2074,17 @@ void test("page-size changes preserve applied common filters", async () => {
   assert.equal(url.searchParams.get("page"), "1");
   assert.equal(url.searchParams.get("page_size"), "100");
   assert.deepEqual(url.searchParams.getAll("families"), ["deb"]);
-  assert.deepEqual(url.searchParams.getAll("artefacts"), ["kernel"]);
   const request = new URL(searchRequests[1].path, "http://localhost/");
   assert.deepEqual(request.searchParams.getAll("families"), ["deb"]);
-  assert.deepEqual(request.searchParams.getAll("artefacts"), ["kernel"]);
+  for (const [field, values] of Object.entries({
+    artefacts: ["kernel"],
+    test_cases: ["one, two", "three"],
+    environments: ["lab"],
+    test_plans: ["smoke"],
+  })) {
+    assert.deepEqual(url.searchParams.getAll(field), values);
+    assert.deepEqual(request.searchParams.getAll(field), values);
+  }
   assert.equal(request.searchParams.get("limit"), "100");
   assert.equal(request.searchParams.get("offset"), "0");
 
@@ -2184,82 +2244,117 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   await unmountFromDocument(component, target);
 });
 
-void test("Artefact suggestions hide selected values and support keyboard selection", async () => {
-  assert.ok(harness);
-  assert.ok(browserWindow);
-  harness.resetApi();
-  harness.resetSearchUrl("http://localhost/test-results?artefacts=example-one");
-  harness.setHandler((path) =>
-    Promise.resolve(
-      path.startsWith("artefacts/search?")
-        ? { artefacts: ["example-one", "example-two"] }
-        : makePage([]),
-    ),
-  );
-  const { component, target } = mountInDocument();
-  await settlePromises();
-  openFilterDrawer(target);
-  await settlePromises();
+for (const { label, field, endpoint, payload } of [
+  {
+    label: "Artefact",
+    field: "artefacts",
+    endpoint: "artefacts/search",
+    payload: { artefacts: ["example-one", "example-two"] },
+  },
+  {
+    label: "Test Case",
+    field: "test_cases",
+    endpoint: "test-cases",
+    payload: {
+      test_cases: [
+        { test_case: "example-one", template_id: "template-1" },
+        { test_case: "example-two", template_id: null },
+      ],
+    },
+  },
+]) {
+  void test(`${label} suggestions use draft families, hide selected values and support keyboard selection`, async () => {
+    assert.ok(harness);
+    assert.ok(browserWindow);
+    harness.resetApi();
+    harness.resetSearchUrl(
+      `http://localhost/test-results?families=snap&${field}=example-one`,
+    );
+    harness.setHandler((path) =>
+      Promise.resolve(path.startsWith(`${endpoint}?`) ? payload : makePage([])),
+    );
+    const { component, target } = mountInDocument();
+    await settlePromises();
+    openFilterDrawer(target);
+    await settlePromises();
+    clickButton(target, 'input[name="families"][value="deb"]');
+    await settlePromises();
 
-  const input = /** @type {HTMLInputElement | null} */ (
-    /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
-  );
-  assert.ok(input);
-  input.value = "example";
-  dispatchBrowserEvent(input, "input");
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  await settlePromises();
+    const input = /** @type {HTMLInputElement | null} */ (
+      /** @type {unknown} */ (target.querySelector(`[name="${field}"]`))
+    );
+    assert.ok(input);
+    input.value = "example";
+    dispatchBrowserEvent(input, "input");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settlePromises();
+    const lookup = harness.requests.find(({ path }) =>
+      path.startsWith(`${endpoint}?`),
+    );
+    assert.ok(lookup);
+    const query = new URL(lookup.path, "http://localhost/").searchParams;
+    assert.equal(query.get("q"), "example");
+    assert.equal(query.get("limit"), "50");
+    assert.deepEqual(query.getAll("families"), ["deb", "snap"]);
+    assert.deepEqual(
+      new URL(harness.currentSearchUrl()).searchParams.getAll("families"),
+      ["snap"],
+    );
 
-  const suggestions = target.querySelector(
-    '[aria-label="artefacts suggestions"]',
-  );
-  assert.ok(suggestions);
-  const buttons = [...suggestions.querySelectorAll("button")];
-  assert.deepEqual(
-    buttons.map((button) => button.textContent.trim()),
-    ["example-two"],
-  );
-  input.focus();
-  input.dispatchEvent(
-    /** @type {Event} */ (
-      /** @type {unknown} */ (
-        new browserWindow.KeyboardEvent("keydown", {
-          key: "ArrowDown",
-          bubbles: true,
-        })
-      )
-    ),
-  );
-  assert.equal(target.ownerDocument.activeElement, buttons[0]);
-  buttons[0].dispatchEvent(
-    new browserWindow.KeyboardEvent("keydown", {
-      key: "ArrowUp",
-      bubbles: true,
-    }),
-  );
-  assert.equal(target.ownerDocument.activeElement, input);
-  buttons[0].click();
-  await settlePromises();
-  assert.equal(target.ownerDocument.activeElement, input);
-  assert.deepEqual(selectedArtefacts(target), ["example-one", "example-two"]);
-  assert.equal(input.value, "");
-  assert.equal(
-    harness.requests.filter(({ path }) =>
-      path.startsWith("test-results/search-page?"),
-    ).length,
-    1,
-  );
+    const suggestions = target.querySelector(
+      `[aria-label="${field.replaceAll("_", " ")} suggestions"]`,
+    );
+    assert.ok(suggestions);
+    const buttons = [...suggestions.querySelectorAll("button")];
+    assert.deepEqual(
+      buttons.map((button) => button.textContent.trim()),
+      ["example-two"],
+    );
+    input.focus();
+    input.dispatchEvent(
+      /** @type {Event} */ (
+        /** @type {unknown} */ (
+          new browserWindow.KeyboardEvent("keydown", {
+            key: "ArrowDown",
+            bubbles: true,
+          })
+        )
+      ),
+    );
+    assert.equal(target.ownerDocument.activeElement, buttons[0]);
+    buttons[0].dispatchEvent(
+      new browserWindow.KeyboardEvent("keydown", {
+        key: "ArrowUp",
+        bubbles: true,
+      }),
+    );
+    assert.equal(target.ownerDocument.activeElement, input);
+    buttons[0].click();
+    await settlePromises();
+    assert.equal(target.ownerDocument.activeElement, input);
+    assert.deepEqual(selectedLookupValues(target, field), [
+      "example-one",
+      "example-two",
+    ]);
+    assert.equal(input.value, "");
+    assert.equal(
+      harness.requests.filter(({ path }) =>
+        path.startsWith("test-results/search-page?"),
+      ).length,
+      1,
+    );
 
-  input.value = "unconfirmed";
-  dispatchBrowserEvent(input, "input");
-  clickButton(target, '.filter-actions button[type="submit"]');
-  await settlePromises();
-  assert.deepEqual(
-    new URL(harness.currentSearchUrl()).searchParams.getAll("artefacts"),
-    ["example-one", "example-two"],
-  );
-  await unmountFromDocument(component, target);
-});
+    input.value = "unconfirmed";
+    dispatchBrowserEvent(input, "input");
+    clickButton(target, '.filter-actions button[type="submit"]');
+    await settlePromises();
+    assert.deepEqual(
+      new URL(harness.currentSearchUrl()).searchParams.getAll(field),
+      ["example-one", "example-two"],
+    );
+    await unmountFromDocument(component, target);
+  });
+}
 
 void test("failed suggestions do not prevent exact filter editing and applying", async () => {
   assert.ok(harness);
