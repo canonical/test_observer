@@ -2096,6 +2096,24 @@ for (const [field, endpoint] of [
       "exact, value",
     ]);
 
+    input.value = "discard this text";
+    dispatchBrowserEvent(input, "input");
+    await settlePromises();
+    const clearInput = [...target.querySelectorAll(`${editor} button`)].find(
+      (button) => button.textContent.trim() === "Clear input",
+    );
+    assert.ok(clearInput);
+    /** @type {HTMLButtonElement} */ (
+      /** @type {unknown} */ (clearInput)
+    ).click();
+    await settlePromises();
+    assert.equal(input.value, "");
+    assert.equal(target.ownerDocument.activeElement, input);
+    assert.deepEqual(selectedLookupValues(target, field), [
+      "sample-new",
+      "exact, value",
+    ]);
+
     input.value = "unconfirmed";
     dispatchBrowserEvent(input, "input");
     await settlePromises();
@@ -2114,6 +2132,41 @@ for (const [field, endpoint] of [
     await unmountFromDocument(component, target);
   });
 }
+
+void test("compact list editors preserve literal commas, backslashes and whitespace", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  const params = new URLSearchParams({
+    artefact_versions: "v,1",
+    artefact_tracks: " edge ",
+    template_ids: "a\\,b\nc",
+    page_size: "25",
+  });
+  harness.resetSearchUrl(`http://localhost/test-results?${params}`);
+  harness.setHandler(() => Promise.resolve(makePage([])));
+  const { component, target } = mountInDocument();
+  await settlePromises();
+  openFilterDrawer(target);
+  await settlePromises();
+  const versions = /** @type {HTMLInputElement} */ (
+    /** @type {unknown} */ (
+      target.querySelector('input[name="artefact_versions"]')
+    )
+  );
+  assert.ok(versions);
+  assert.equal(versions.value, "v\\,1");
+  versions.value += ",v2";
+  dispatchBrowserEvent(versions, "input");
+  await settlePromises();
+  assert.equal(harness.requests.length, 1);
+  clickButton(target, '.filter-actions button[type="submit"]');
+  await settlePromises();
+  const applied = new URL(harness.currentSearchUrl()).searchParams;
+  assert.deepEqual(applied.getAll("artefact_versions"), ["v,1", "v2"]);
+  assert.deepEqual(applied.getAll("artefact_tracks"), [" edge "]);
+  assert.deepEqual(applied.getAll("template_ids"), ["a\\,b\nc"]);
+  await unmountFromDocument(component, target);
+});
 
 void test("page-size changes preserve applied common filters", async () => {
   assert.ok(harness);

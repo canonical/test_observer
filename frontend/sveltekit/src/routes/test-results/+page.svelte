@@ -23,7 +23,12 @@
   import { SvelteSet, SvelteURL } from "svelte/reactivity";
   import { goto, invalidate } from "$app/navigation";
   import { resolve } from "$app/paths";
-  import { Button } from "@canonical/svelte-ds-app-launchpad";
+  import {
+    Button,
+    Checkbox,
+    Select,
+    TextInput,
+  } from "@canonical/svelte-ds-app-launchpad";
   import { SearchIcon } from "@canonical/svelte-icons";
   import {
     SvGrid,
@@ -54,6 +59,7 @@
   import type { SearchPageDetailsResponse } from "$lib/types/test-results-search-page-details";
   import {
     emptySearchFilters,
+    formatCompactSearchFilterText,
     formatSearchFilterText,
     parseSearchFilters,
     searchFilterQueryKey,
@@ -62,6 +68,7 @@
     SEARCH_RESULT_STATUSES,
     serializeSearchFilters,
     splitSearchFilterText,
+    splitCompactSearchFilterText,
     validateSearchFilters,
     type SearchFilterListKey,
     type SearchFilters,
@@ -202,6 +209,13 @@
     | "from_date"
     | "until_date";
   type TextListKey = Extract<DraftKey, SearchFilterListKey>;
+  type CompactListKey =
+    "artefact_versions" | "artefact_tracks" | "template_ids";
+  const compactListKeys = new Set<TextListKey>([
+    "artefact_versions",
+    "artefact_tracks",
+    "template_ids",
+  ]);
   type SelectionLookupKey =
     "artefacts" | "test_cases" | "environments" | "test_plans";
 
@@ -212,12 +226,14 @@
         filters.test_result_statuses,
       ),
       artefacts: formatSearchFilterText(filters.artefacts),
-      artefact_versions: formatSearchFilterText(filters.artefact_versions),
-      artefact_tracks: formatSearchFilterText(filters.artefact_tracks),
+      artefact_versions: formatCompactSearchFilterText(
+        filters.artefact_versions,
+      ),
+      artefact_tracks: formatCompactSearchFilterText(filters.artefact_tracks),
       environments: formatSearchFilterText(filters.environments),
       test_cases: formatSearchFilterText(filters.test_cases),
       test_plans: formatSearchFilterText(filters.test_plans),
-      template_ids: formatSearchFilterText(filters.template_ids),
+      template_ids: formatCompactSearchFilterText(filters.template_ids),
       from_date: filters.from_date ?? "",
       until_date: filters.until_date ?? "",
     };
@@ -288,9 +304,10 @@
   const draftFilters = $derived.by(() => {
     const filters = { ...draftAdvanced };
     for (const { key } of filterFields) {
-      filters[key] = splitSearchFilterText(
-        draftValues[key],
-      ) as SearchFilters[typeof key];
+      const split = compactListKeys.has(key)
+        ? splitCompactSearchFilterText
+        : splitSearchFilterText;
+      filters[key] = split(draftValues[key]) as SearchFilters[typeof key];
     }
     filters.from_date = draftValues.from_date.trim() || null;
     filters.until_date = draftValues.until_date.trim() || null;
@@ -1063,8 +1080,7 @@
     <div class="choice-list">
       {#each options as option (option)}
         <label>
-          <input
-            type="checkbox"
+          <Checkbox
             name={key}
             value={option}
             checked={draftFilters[key].includes(option)}
@@ -1084,21 +1100,25 @@
   </fieldset>
 {/snippet}
 
-{#snippet textFilter(key: TextListKey, label: string)}
+{#snippet textFilter(key: CompactListKey, label: string)}
   <div
     class="filter-control"
     data-search-filter-key={key}
     class:filter-group-highlighted={highlightedFilterKey === key}
   >
     <label for="filter-{key}">{label}</label>
-    <textarea
+    <TextInput
       id="filter-{key}"
       name={key}
+      density="dense"
       autocomplete="off"
-      rows="1"
-      placeholder="One exact value per line"
+      aria-describedby="filter-{key}-hint"
       bind:value={draftValues[key]}
-      oninput={() => editDraft(key)}></textarea>
+      oninput={() => editDraft(key)}
+    />
+    <p id="filter-{key}-hint" class="filter-hint">
+      Separate values with commas. Use <code>\,</code> for a literal comma.
+    </p>
   </div>
 {/snippet}
 
@@ -1279,8 +1299,7 @@
         <div class="choice-list">
           {#each stageOptions as stage (stage)}
             <label>
-              <input
-                type="checkbox"
+              <Checkbox
                 name="artefact_stages"
                 value={stage}
                 checked={draftAdvanced.artefact_stages.includes(stage)}
@@ -1291,18 +1310,22 @@
             </label>
           {/each}
         </div>
+        <p class="filter-hint">
+          Note: (none) matches an explicitly empty stage.
+        </p>
         <label for="filter-stage-entry">Exact stage</label>
         <div class="inline-entry">
-          <input
+          <TextInput
             id="filter-stage-entry"
+            density="dense"
             autocomplete="off"
             bind:value={stageEntryText}
           />
-          <button
+          <Button
             type="button"
-            class="pager-button"
+            density="dense"
             onclick={addExactStage}
-            disabled={!stageEntryText.trim()}>Add</button
+            disabled={!stageEntryText.trim()}>Add</Button
           >
         </div>
       </fieldset>
@@ -1315,19 +1338,20 @@
           "artefact_is_archived"}
       >
         Archived
-        <select
+        <Select
           id="filter-artefact-is-archived"
           name="artefact_is_archived"
+          density="dense"
           value={draftAdvanced.artefact_is_archived === null
             ? ""
             : String(draftAdvanced.artefact_is_archived)}
           onchange={(event) =>
             setBooleanFilter("artefact_is_archived", event.currentTarget.value)}
         >
-          <option value="">Any</option><option value="true">Yes</option><option
-            value="false">No</option
-          >
-        </select>
+          <option value="">Any</option>
+          <option value="false">No</option>
+          <option value="true">Yes</option>
+        </Select>
       </label>
 
       {@render selectionLookup("test_cases", "Test Case")}
@@ -1342,21 +1366,20 @@
         <div class="choice-list">
           {#each executionStatuses as status (status)}
             <label>
-              <input
-                type="checkbox"
+              <Checkbox
                 name="test_execution_statuses"
                 value={status}
                 checked={draftAdvanced.test_execution_statuses.includes(status)}
                 onchange={(event) =>
                   toggleExecutionStatus(status, event.currentTarget.checked)}
               />
-              {status.replaceAll("_", " ")}
+              {status.charAt(0) +
+                status.slice(1).toLowerCase().replaceAll("_", " ")}
             </label>
           {/each}
           {#each draftAdvanced.test_execution_statuses.filter((status) => !executionStatuses.includes(status as (typeof executionStatuses)[number])) as status (status)}
             <label>
-              <input
-                type="checkbox"
+              <Checkbox
                 checked
                 onchange={(event) =>
                   toggleExecutionStatus(
@@ -1378,19 +1401,20 @@
           "rerun_is_requested"}
       >
         Rerun Requested
-        <select
+        <Select
           id="filter-rerun-is-requested"
           name="rerun_is_requested"
+          density="dense"
           value={draftAdvanced.rerun_is_requested === null
             ? ""
             : String(draftAdvanced.rerun_is_requested)}
           onchange={(event) =>
             setBooleanFilter("rerun_is_requested", event.currentTarget.value)}
         >
-          <option value="">Any</option><option value="true">Yes</option><option
-            value="false">No</option
-          >
-        </select>
+          <option value="">Any</option>
+          <option value="false">No</option>
+          <option value="true">Yes</option>
+        </Select>
       </label>
 
       <label
@@ -1401,18 +1425,20 @@
           "execution_is_latest"}
       >
         Latest Execution
-        <select
+        <Select
           id="filter-execution-is-latest"
           name="execution_is_latest"
+          density="dense"
           value={draftAdvanced.execution_is_latest === null
             ? ""
             : String(draftAdvanced.execution_is_latest)}
           onchange={(event) =>
             setBooleanFilter("execution_is_latest", event.currentTarget.value)}
         >
-          <option value="">Any</option><option value="true">Latest only</option
-          ><option value="false">Older only</option>
-        </select>
+          <option value="">Any</option>
+          <option value="false">No</option>
+          <option value="true">Yes</option>
+        </Select>
       </label>
 
       {@render choices("test_result_statuses", resultStatusOptions)}
@@ -1891,9 +1917,7 @@
     font-size: 0.875rem;
   }
 
-  .filter-control input:not([type="checkbox"]):not([type="radio"]),
-  .filter-control textarea,
-  .filter-control select {
+  .filter-control input:not([type="checkbox"]):not([type="radio"]) {
     box-sizing: border-box;
     width: 100%;
     min-height: 2rem;
@@ -1903,10 +1927,6 @@
     border: 1px solid var(--lp-color-border-default, #ccc);
     border-radius: 0.25rem;
     font: inherit;
-  }
-
-  .filter-control textarea {
-    resize: vertical;
   }
 
   .advanced-control {
@@ -1924,14 +1944,13 @@
     margin: 0.3rem 0;
   }
 
-  .choice-list input[type="checkbox"],
   .choice-list input[type="radio"] {
     width: auto;
     min-height: auto;
     accent-color: var(--lp-color-brand-default, #06c);
   }
 
-  .choice-list:has(input[type="checkbox"]) {
+  .choice-list:has(:global(input[type="checkbox"])) {
     display: flex;
     flex-wrap: wrap;
     column-gap: 0.75rem;
@@ -1945,7 +1964,7 @@
     gap: 0.4rem;
   }
 
-  .inline-entry input {
+  .inline-entry :global(.text-input) {
     flex: 1 1 auto;
     min-width: 0;
   }
@@ -1979,8 +1998,6 @@
   }
 
   .filter-control input:focus-visible,
-  .filter-control textarea:focus-visible,
-  .filter-control select:focus-visible,
   .filter-control button:focus-visible {
     outline: 2px solid var(--lp-color-brand-default, #06c);
     outline-offset: 1px;

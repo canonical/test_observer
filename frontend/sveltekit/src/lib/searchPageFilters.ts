@@ -353,7 +353,7 @@ export function splitSearchFilterText(text: string): string[] {
       text
         .split(/\r?\n/)
         .filter((value) => value !== "")
-        .map(unescapeSearchFilterValue),
+        .map((value) => unescapeSearchFilterValue(value)),
     ),
   ];
 }
@@ -370,7 +370,23 @@ export function formatSearchFilterText(values: readonly string[]): string {
     .join("\n");
 }
 
-function unescapeSearchFilterValue(value: string): string {
+/** Compact draft syntax only; URL values are still repeated, literal strings. */
+export function formatCompactSearchFilterText(
+  values: readonly string[],
+): string {
+  return values
+    .map((value) => formatSearchFilterText([value]).replaceAll(",", "\\,"))
+    .join(",");
+}
+
+export function splitCompactSearchFilterText(text: string): string[] {
+  const parts = text.match(/(?:\\[\s\S]?|[^\\,])+/g) ?? [];
+  return [
+    ...new Set(parts.map((part) => unescapeSearchFilterValue(part, true))),
+  ];
+}
+
+function unescapeSearchFilterValue(value: string, compact = false): string {
   let result = "";
   for (let index = 0; index < value.length; index += 1) {
     const character = value[index];
@@ -379,7 +395,8 @@ function unescapeSearchFilterValue(value: string): string {
       continue;
     }
     const escaped = value[index + 1];
-    if (escaped === "n") result += "\n";
+    if (compact && escaped === ",") result += ",";
+    else if (escaped === "n") result += "\n";
     else if (escaped === "r") result += "\r";
     else if (escaped === "\\") result += "\\";
     else result += `\\${escaped}`;
