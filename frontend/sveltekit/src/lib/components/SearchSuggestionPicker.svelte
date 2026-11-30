@@ -61,9 +61,11 @@
         ? "Loading suggestions…"
         : status === "ready" && query.trim().length >= 2 && options.length === 0
           ? selection
-            ? "No unselected matches; exact entry is still available."
+            ? "No unselected matches."
             : "No suggestions found; exact entry is still available."
-          : null,
+          : selection && status === "ready" && options.length
+            ? "Select a suggestion (up to 50 results)."
+            : null,
   );
 
   $effect(() => {
@@ -188,6 +190,11 @@
     return picker.querySelector<HTMLInputElement>('input[type="search"]');
   }
 
+  function clearInput() {
+    query = "";
+    lookupInput()?.focus();
+  }
+
   function navigateSuggestions(event: KeyboardEvent) {
     if (!selection || (event.key !== "ArrowDown" && event.key !== "ArrowUp"))
       return;
@@ -246,8 +253,7 @@
   />
   {#if selection}
     <p id={`${id}-hint`} class="hint">
-      Type at least 2 characters for suggestions. Only added values are used in
-      Search.
+      Type at least 2 characters for suggestions.
     </p>
   {/if}
   {#if helper}
@@ -276,14 +282,27 @@
       {/each}
     </ul>
   {/if}
-  <Button
-    type="button"
-    density="dense"
-    onclick={addExact}
-    disabled={!query.trim()}
-  >
-    {isId ? "Add exact ID" : "Add exact value"}
-  </Button>
+  <div class="lookup-actions">
+    <Button
+      type="button"
+      density="dense"
+      onclick={addExact}
+      disabled={!query.trim()}
+    >
+      {isId ? "Add exact ID" : "Add exact value"}
+    </Button>
+    {#if selection && query}
+      <Button type="button" density="dense" onclick={clearInput}
+        >Clear input</Button
+      >
+    {/if}
+  </div>
+  {#if selection && query}
+    <p class="hint">
+      Choose a suggestion or add an exact value. Only added values are used in
+      Search.
+    </p>
+  {/if}
   {#if selection}
     {#if selection.values.length}
       <ul class="selected-values" aria-label={`Selected ${field}`}>
@@ -327,6 +346,11 @@
   }
   .suggestion-picker :global(.text-input) {
     width: min(100%, 17.5rem);
+  }
+  .lookup-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
   ul {
     width: 100%;
