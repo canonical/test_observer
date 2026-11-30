@@ -202,7 +202,8 @@
     | "from_date"
     | "until_date";
   type TextListKey = Extract<DraftKey, SearchFilterListKey>;
-  type SelectionLookupKey = "artefacts" | "test_cases";
+  type SelectionLookupKey =
+    "artefacts" | "test_cases" | "environments" | "test_plans";
 
   function draftTextFor(filters: SearchFilters): Record<DraftKey, string> {
     return {
@@ -1090,13 +1091,6 @@
     class:filter-group-highlighted={highlightedFilterKey === key}
   >
     <label for="filter-{key}">{label}</label>
-    {#if key === "environments" || key === "test_plans"}
-      <SearchSuggestionPicker
-        field={key}
-        families={draftFilters.families}
-        onselect={(values) => addSuggestedValues(key, values)}
-      />
-    {/if}
     <textarea
       id="filter-{key}"
       name={key}
@@ -1427,9 +1421,9 @@
 
       {@render textFilter("artefact_versions", "Version")}
 
-      {@render textFilter("environments", "Environment")}
+      {@render selectionLookup("environments", "Environment")}
 
-      {@render textFilter("test_plans", "Test Plan")}
+      {@render selectionLookup("test_plans", "Test Plan")}
 
       {@render textFilter("template_ids", "Template ID")}
 

@@ -2032,6 +2032,89 @@ void test("the Test Case editor preserves exact values and applies only selected
   await unmountFromDocument(component, target);
 });
 
+for (const [field, endpoint] of [
+  ["environments", "environments"],
+  ["test_plans", "test-plans"],
+]) {
+  void test(`${field} use one lookup and apply only added values`, async () => {
+    assert.ok(harness);
+    harness.resetApi();
+    harness.resetSearchUrl(
+      `http://localhost/test-results?page=2&page_size=25&families=snap&${field}=sample-old`,
+    );
+    harness.setHandler((path) => {
+      if (path.startsWith(`${endpoint}?`)) {
+        return Promise.resolve({ [field]: ["sample-old", "sample-new"] });
+      }
+      const params = new URL(path, "http://localhost/").searchParams;
+      return Promise.resolve(
+        makePage([], {
+          limit: Number(params.get("limit")),
+          offset: Number(params.get("offset")),
+          count: 80,
+        }),
+      );
+    });
+    const { component, target } = mountInDocument();
+    await settlePromises();
+    openFilterDrawer(target);
+    await settlePromises();
+    const editor = `[data-search-filter-key="${field}"]`;
+    assert.equal(target.querySelector(`${editor} textarea`), null);
+    assert.deepEqual(selectedLookupValues(target, field), ["sample-old"]);
+
+    const input = /** @type {HTMLInputElement | null} */ (
+      /** @type {unknown} */ (
+        target.querySelector(`${editor} input[type="search"]`)
+      )
+    );
+    assert.ok(input);
+    input.value = "sample";
+    dispatchBrowserEvent(input, "input");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settlePromises();
+    const lookup = harness.requests.find(({ path }) =>
+      path.startsWith(`${endpoint}?`),
+    );
+    assert.ok(lookup);
+    const lookupParams = new URL(lookup.path, "http://localhost/").searchParams;
+    assert.deepEqual(lookupParams.getAll("families"), ["snap"]);
+    const options = target.querySelectorAll(
+      `${editor} ul[aria-label$="suggestions"] button`,
+    );
+    assert.deepEqual(
+      [...options].map((button) => button.textContent.trim()),
+      ["sample-new"],
+    );
+    clickButton(target, `${editor} ul[aria-label$="suggestions"] button`);
+    await addExactLookupValue(target, field, "exact, value");
+    clickButton(target, `${editor} [aria-label="Remove selected sample-old"]`);
+    await settlePromises();
+    assert.equal(target.ownerDocument.activeElement, input);
+    assert.deepEqual(selectedLookupValues(target, field), [
+      "sample-new",
+      "exact, value",
+    ]);
+
+    input.value = "unconfirmed";
+    dispatchBrowserEvent(input, "input");
+    await settlePromises();
+    const searches = () =>
+      harness?.requests.filter(({ path }) =>
+        path.startsWith("test-results/search-page?"),
+      );
+    assert.equal(searches()?.length, 1);
+    clickButton(target, '.filter-actions button[type="submit"]');
+    await settlePromises();
+    assert.equal(searches()?.length, 2);
+    const params = new URL(harness.currentSearchUrl()).searchParams;
+    assert.deepEqual(params.getAll(field), ["exact, value", "sample-new"]);
+    assert.equal(params.get("page"), "1");
+    assert.equal(params.get("page_size"), "25");
+    await unmountFromDocument(component, target);
+  });
+}
+
 void test("page-size changes preserve applied common filters", async () => {
   assert.ok(harness);
   harness.resetApi();
@@ -2427,14 +2510,7 @@ void test("editing another field preserves malformed advanced URL conditions unt
     target.querySelector("dialog [role=alert]")?.textContent ?? "",
     /any\/none must be the sole value/,
   );
-  const otherFilter = target.querySelector('[name="test_plans"]');
-  assert.ok(otherFilter);
-  assert.ok(browserWindow);
-  const field = /** @type {HTMLTextAreaElement} */ (
-    /** @type {unknown} */ (otherFilter)
-  );
-  field.value = "new plan";
-  dispatchBrowserEvent(field, "input");
+  await addExactLookupValue(target, "test_plans", "new plan");
   clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
   assert.equal(
