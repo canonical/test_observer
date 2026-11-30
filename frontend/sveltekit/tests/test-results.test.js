@@ -255,6 +255,31 @@ function clickButton(target, selector) {
   /** @type {HTMLButtonElement} */ (/** @type {unknown} */ (button)).click();
 }
 
+/** @param {ReturnType<typeof mountInDocument>["target"]} target @param {string} value */
+async function addExactArtefact(target, value) {
+  const input = /** @type {HTMLInputElement} */ (
+    /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
+  );
+  assert.ok(input);
+  input.value = value;
+  dispatchBrowserEvent(input, "input");
+  await settlePromises();
+  const picker = target.querySelector('[data-suggestion-field="artefacts"]');
+  const add = [...(picker?.querySelectorAll("button") ?? [])].find(
+    (button) => button.textContent.trim() === "Add exact value",
+  );
+  assert.ok(add);
+  add.click();
+  await settlePromises();
+}
+
+/** @param {ReturnType<typeof mountInDocument>["target"]} target */
+function selectedArtefacts(target) {
+  return [
+    ...target.querySelectorAll('[aria-label="Selected artefacts"] li > span'),
+  ].map((item) => item.textContent);
+}
+
 /** @param {{querySelector: (selector: string) => unknown}} target */
 function openFilterDrawer(target) {
   const button = target.querySelector(
@@ -1220,14 +1245,11 @@ void test("filter drawer keeps results visible and requires explicit Search to a
 
   openFilterDrawer(target);
   await settlePromises();
-  const artefactInput = target.querySelector('[name="artefacts"]');
-  assert.ok(artefactInput);
-  const input = /** @type {HTMLTextAreaElement} */ (
-    /** @type {unknown} */ (artefactInput)
+  assert.equal(
+    target.querySelector('[data-search-filter-key="artefacts"] textarea'),
+    null,
   );
-  input.value = "draft-only";
-  dispatchBrowserEvent(input, "input");
-  await settlePromises();
+  await addExactArtefact(target, "draft-only");
   assert.equal(harness.requests.length, 1, "draft edits do not fetch");
   assert.equal(
     new URL(harness.currentSearchUrl()).searchParams.has("artefacts"),
@@ -1250,11 +1272,9 @@ void test("filter drawer keeps results visible and requires explicit Search to a
 
   openFilterDrawer(target);
   await settlePromises();
-  assert.equal(
-    /** @type {HTMLTextAreaElement} */ (
-      /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
-    ).value,
-    "draft-only",
+  assert.deepEqual(
+    selectedArtefacts(target),
+    ["draft-only"],
     "closing preserves the unsubmitted draft",
   );
   const statusChoice = /** @type {HTMLInputElement} */ (
@@ -1796,21 +1816,8 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
 
   openFilterDrawer(target);
   await settlePromises();
-  const artefactInput = target.querySelector('[name="artefacts"]');
-  assert.ok(artefactInput);
-  assert.ok(browserWindow);
-  const input = /** @type {HTMLTextAreaElement} */ (
-    /** @type {unknown} */ (artefactInput)
-  );
-  input.value = "new";
-  input.dispatchEvent(
-    /** @type {Event} */ (
-      /** @type {unknown} */ (
-        new browserWindow.Event("input", { bubbles: true })
-      )
-    ),
-  );
-  await settlePromises();
+  clickButton(target, '[aria-label="Remove selected old"]');
+  await addExactArtefact(target, "new");
   assert.equal(harness.requests.length, 1, "editing drafts must not fetch");
   assert.match(target.textContent, /Changes not applied/);
   assert.equal(
@@ -1832,7 +1839,7 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
   clickButton(target, ".clear-all-button");
   await settlePromises();
   assert.equal(harness.requests.length, 3, "Clear all applies immediately");
-  assert.equal(input.value, "");
+  assert.deepEqual(selectedArtefacts(target), []);
   assert.doesNotMatch(target.textContent, /Changes not applied/);
   appliedUrl = new URL(harness.currentSearchUrl());
   assert.equal(appliedUrl.searchParams.get("page"), "1");
@@ -1843,12 +1850,7 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
   harness.searchHistoryBack();
   await settlePromises();
   assert.equal(harness.requests.length, 4);
-  assert.equal(
-    /** @type {HTMLTextAreaElement} */ (
-      /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
-    ).value,
-    "new",
-  );
+  assert.deepEqual(selectedArtefacts(target), ["new"]);
   assert.equal(
     new URL(harness.requests[3].path, "http://localhost/").searchParams.get(
       "artefacts",
@@ -1858,12 +1860,7 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
   harness.searchHistoryBack();
   await settlePromises();
   assert.equal(harness.requests.length, 5);
-  assert.equal(
-    /** @type {HTMLTextAreaElement} */ (
-      /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
-    ).value,
-    "old",
-  );
+  assert.deepEqual(selectedArtefacts(target), ["old"]);
   assert.equal(
     new URL(harness.requests[4].path, "http://localhost/").searchParams.get(
       "artefacts",
@@ -2187,6 +2184,83 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   await unmountFromDocument(component, target);
 });
 
+void test("Artefact suggestions hide selected values and support keyboard selection", async () => {
+  assert.ok(harness);
+  assert.ok(browserWindow);
+  harness.resetApi();
+  harness.resetSearchUrl("http://localhost/test-results?artefacts=example-one");
+  harness.setHandler((path) =>
+    Promise.resolve(
+      path.startsWith("artefacts/search?")
+        ? { artefacts: ["example-one", "example-two"] }
+        : makePage([]),
+    ),
+  );
+  const { component, target } = mountInDocument();
+  await settlePromises();
+  openFilterDrawer(target);
+  await settlePromises();
+
+  const input = /** @type {HTMLInputElement | null} */ (
+    /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
+  );
+  assert.ok(input);
+  input.value = "example";
+  dispatchBrowserEvent(input, "input");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await settlePromises();
+
+  const suggestions = target.querySelector(
+    '[aria-label="artefacts suggestions"]',
+  );
+  assert.ok(suggestions);
+  const buttons = [...suggestions.querySelectorAll("button")];
+  assert.deepEqual(
+    buttons.map((button) => button.textContent.trim()),
+    ["example-two"],
+  );
+  input.focus();
+  input.dispatchEvent(
+    /** @type {Event} */ (
+      /** @type {unknown} */ (
+        new browserWindow.KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+        })
+      )
+    ),
+  );
+  assert.equal(target.ownerDocument.activeElement, buttons[0]);
+  buttons[0].dispatchEvent(
+    new browserWindow.KeyboardEvent("keydown", {
+      key: "ArrowUp",
+      bubbles: true,
+    }),
+  );
+  assert.equal(target.ownerDocument.activeElement, input);
+  buttons[0].click();
+  await settlePromises();
+  assert.equal(target.ownerDocument.activeElement, input);
+  assert.deepEqual(selectedArtefacts(target), ["example-one", "example-two"]);
+  assert.equal(input.value, "");
+  assert.equal(
+    harness.requests.filter(({ path }) =>
+      path.startsWith("test-results/search-page?"),
+    ).length,
+    1,
+  );
+
+  input.value = "unconfirmed";
+  dispatchBrowserEvent(input, "input");
+  clickButton(target, '.filter-actions button[type="submit"]');
+  await settlePromises();
+  assert.deepEqual(
+    new URL(harness.currentSearchUrl()).searchParams.getAll("artefacts"),
+    ["example-one", "example-two"],
+  );
+  await unmountFromDocument(component, target);
+});
+
 void test("failed suggestions do not prevent exact filter editing and applying", async () => {
   assert.ok(harness);
   harness.resetApi();
@@ -2216,19 +2290,13 @@ void test("failed suggestions do not prevent exact filter editing and applying",
   await settlePromises();
   assert.match(target.textContent, /Suggestions unavailable/);
 
-  const exact = target.querySelector('[name="artefacts"]');
-  assert.ok(exact);
-  const textarea = /** @type {HTMLTextAreaElement} */ (
-    /** @type {unknown} */ (exact)
-  );
-  textarea.value = "exact artefact name";
-  dispatchBrowserEvent(textarea, "input");
+  await addExactArtefact(target, "exact, artefact name");
   clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
 
   assert.deepEqual(
     new URL(harness.currentSearchUrl()).searchParams.getAll("artefacts"),
-    ["exact artefact name"],
+    ["exact, artefact name"],
   );
   const searchRequest = harness.requests
     .filter(({ path }) => path.startsWith("test-results/search-page?"))
@@ -2238,7 +2306,7 @@ void test("failed suggestions do not prevent exact filter editing and applying",
     new URL(searchRequest.path, "http://localhost/").searchParams.getAll(
       "artefacts",
     ),
-    ["exact artefact name"],
+    ["exact, artefact name"],
   );
   await unmountFromDocument(component, target);
 });
@@ -2497,13 +2565,7 @@ void test("filter chips open and focus their editor, preserve drafts, and scroll
   assert.ok(untilGroup.classList.contains("filter-group-highlighted"));
   assert.deepEqual(scrollCalls.at(-1), { top: 280, behavior: "auto" });
 
-  const artefactDraft = /** @type {HTMLTextAreaElement | null} */ (
-    target.querySelector('[name="artefacts"]')
-  );
-  assert.ok(artefactDraft);
-  artefactDraft.value = "draft-only";
-  dispatchBrowserEvent(artefactDraft, "input");
-  await settlePromises();
+  await addExactArtefact(target, "draft-only");
   assert.equal(harness.currentSearchUrl(), originalUrl);
   assert.equal(
     harness.requests.length,
@@ -2553,12 +2615,7 @@ void test("filter chips open and focus their editor, preserve drafts, and scroll
     "opening the metadata editor does not trigger a suggestion or result request",
   );
   assert.equal(harness.currentSearchUrl(), originalUrl);
-  assert.equal(
-    /** @type {HTMLTextAreaElement} */ (
-      /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
-    ).value,
-    "draft-only",
-  );
+  assert.deepEqual(selectedArtefacts(target), ["applied", "draft-only"]);
   assert.deepEqual(scrollCalls.at(-1), { top: 280, behavior: "auto" });
 
   clickButton(target, '[aria-label="Close filters"]');

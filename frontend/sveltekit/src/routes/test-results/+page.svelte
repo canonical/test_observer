@@ -251,6 +251,7 @@
   let editedDraftKeys = $state<string[]>([]);
   let clearAllRequested = $state(false);
   let filterDrawerOpen = $state(false);
+  let artefactPickerGeneration = $state(0);
   let searchNavigationPending = $state(false);
   let filterDrawerTrigger: HTMLButtonElement | null = null;
   let filterDrawerBody: HTMLDivElement | null = null;
@@ -806,6 +807,7 @@
     stageEntryText = "";
     editedDraftKeys = [];
     clearAllRequested = true;
+    artefactPickerGeneration += 1;
   }
 
   function addExactStage() {
@@ -1087,7 +1089,7 @@
     class:filter-group-highlighted={highlightedFilterKey === key}
   >
     <label for="filter-{key}">{label}</label>
-    {#if key === "artefacts" || key === "environments" || key === "test_cases" || key === "test_plans"}
+    {#if key === "environments" || key === "test_cases" || key === "test_plans"}
       <SearchSuggestionPicker
         field={key}
         families={draftFilters.families}
@@ -1243,7 +1245,30 @@
 
       {@render choices("families", familyOptions)}
 
-      {@render textFilter("artefacts", "Artefact")}
+      <section
+        class="filter-control"
+        data-search-filter-key="artefacts"
+        class:filter-group-highlighted={highlightedFilterKey === "artefacts"}
+        aria-labelledby="search-artefact-label"
+      >
+        <h3 id="search-artefact-label" class="control-label">Artefact</h3>
+        {#key artefactPickerGeneration}
+          <SearchSuggestionPicker
+            field="artefacts"
+            families={draftFilters.families}
+            onselect={(values) => addSuggestedValues("artefacts", values)}
+            selection={{
+              values: draftFilters.artefacts,
+              onremove: (value) => {
+                draftValues.artefacts = formatSearchFilterText(
+                  draftFilters.artefacts.filter((item) => item !== value),
+                );
+                editDraft("artefacts");
+              },
+            }}
+          />
+        {/key}
+      </section>
 
       <fieldset
         class="filter-control advanced-control"

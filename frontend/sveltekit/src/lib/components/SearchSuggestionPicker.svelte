@@ -19,10 +19,12 @@
     field,
     families = [],
     onselect,
+    selection,
   }: {
     field: LookupField;
     families?: string[];
     onselect: (values: string[]) => void;
+    selection?: { values: string[]; onremove: (value: string) => void };
   } = $props();
   const id = $props.id();
   let query = $state("");
@@ -30,6 +32,13 @@
   let status = $state<"idle" | "loading" | "ready" | "error">("idle");
   let retry = $state(0);
   let generation = 0;
+  let input: HTMLInputElement;
+  let suggestionList = $state<HTMLUListElement>();
+  const options = $derived(
+    selection
+      ? suggestions.filter(({ value }) => !selection.values.includes(value))
+      : suggestions,
+  );
   const isId = $derived(field === "issues" || field === "reviewer_ids");
   const invalidIdQuery = $derived(
     isId &&
@@ -49,8 +58,10 @@
       ? "Suggestions unavailable. You can still add an exact value or ID."
       : status === "loading"
         ? "Loading suggestions…"
-        : status === "ready" && query.trim().length >= 2 && suggestions.length === 0
-          ? "No suggestions found; exact entry is still available."
+        : status === "ready" && query.trim().length >= 2 && options.length === 0
+          ? selection
+            ? "No unselected matches; exact entry is still available."
+            : "No suggestions found; exact entry is still available."
           : null,
   );
 
@@ -169,6 +180,21 @@
     } else if (value.trim() === "") return;
     onselect([value]);
     query = "";
+    if (selection) input.focus();
+  }
+
+  function navigateSuggestions(event: KeyboardEvent) {
+    if (!selection || (event.key !== "ArrowDown" && event.key !== "ArrowUp"))
+      return;
+    const buttons =
+      suggestionList?.querySelectorAll<HTMLButtonElement>("button");
+    if (!buttons?.length) return;
+    const targets = [input, ...buttons];
+    const index = targets.findIndex((target) => target === event.currentTarget);
+    if (index < 0) return;
+    event.preventDefault();
+    const next = index + (event.key === "ArrowDown" ? 1 : -1);
+    targets[Math.max(0, Math.min(next, targets.length - 1))]?.focus();
   }
 
   function addExact() {
@@ -202,25 +228,40 @@
   >
   <input
     {id}
+    name={selection ? field : undefined}
     type="search"
     autocomplete="off"
+    aria-describedby={selection ? `${id}-hint` : undefined}
+    bind:this={input}
     bind:value={query}
     onkeydown={(event) => {
       if (event.key === "Enter") event.preventDefault();
+      else navigateSuggestions(event);
     }}
   />
+  {#if selection}
+    <p id={`${id}-hint`} class="hint">
+      Type at least 2 characters for suggestions. Only added values are used in
+      Search.
+    </p>
+  {/if}
   {#if helper}
     <p class="hint" role="status">{helper}</p>
   {/if}
   {#if status === "error"}
     <button type="button" onclick={() => retry++}>Retry suggestions</button>
   {/if}
-  {#if suggestions.length}
-    <ul aria-label={`${field.replaceAll("_", " ")} suggestions`}>
-      {#each suggestions as item (item.value)}
+  {#if options.length}
+    <ul
+      bind:this={suggestionList}
+      aria-label={`${field.replaceAll("_", " ")} suggestions`}
+    >
+      {#each options as item (item.value)}
         <li>
-          <button type="button" onclick={() => selectExact(item.value)}
-            >{item.label}</button
+          <button
+            type="button"
+            onclick={() => selectExact(item.value)}
+            onkeydown={navigateSuggestions}>{item.label}</button
           >
         </li>
       {/each}
@@ -229,6 +270,27 @@
   <button type="button" onclick={addExact} disabled={!query.trim()}>
     {isId ? "Add exact ID" : "Add exact value"}
   </button>
+  {#if selection}
+    {#if selection.values.length}
+      <ul class="selected-values" aria-label={`Selected ${field}`}>
+        {#each selection.values as value (value)}
+          <li>
+            <span>{value}</span>
+            <button
+              type="button"
+              aria-label={`Remove selected ${value}`}
+              onclick={() => {
+                selection?.onremove(value);
+                input.focus();
+              }}>Remove</button
+            >
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="hint">No selected values.</p>
+    {/if}
+  {/if}
   {#if invalidIdQuery}
     <p class="hint" role="alert">
       Use positive supported integer IDs; comma-separated IDs are allowed.
@@ -288,6 +350,20 @@
     width: 100%;
     text-align: left;
     overflow-wrap: anywhere;
+  }
+  .selected-values li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .selected-values span {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .selected-values button {
+    flex-shrink: 0;
+    width: auto;
   }
   .hint {
     margin: 0.25rem 0;
