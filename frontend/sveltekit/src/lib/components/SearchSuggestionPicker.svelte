@@ -2,6 +2,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <script lang="ts">
   import { SvelteURLSearchParams } from "svelte/reactivity";
+  import { Button, TextInput } from "@canonical/svelte-ds-app-launchpad";
   import { silentApi } from "$lib/api/client";
 
   type LookupField =
@@ -32,7 +33,7 @@
   let status = $state<"idle" | "loading" | "ready" | "error">("idle");
   let retry = $state(0);
   let generation = 0;
-  let input: HTMLInputElement;
+  let picker: HTMLDivElement;
   let suggestionList = $state<HTMLUListElement>();
   const options = $derived(
     selection
@@ -55,7 +56,7 @@
   );
   const helper = $derived(
     status === "error"
-      ? "Suggestions unavailable. You can still add an exact value or ID."
+      ? "Suggestions unavailable. You can still add an exact entry."
       : status === "loading"
         ? "Loading suggestions…"
         : status === "ready" && query.trim().length >= 2 && options.length === 0
@@ -180,7 +181,11 @@
     } else if (value.trim() === "") return;
     onselect([value]);
     query = "";
-    if (selection) input.focus();
+    if (selection) lookupInput()?.focus();
+  }
+
+  function lookupInput() {
+    return picker.querySelector<HTMLInputElement>('input[type="search"]');
   }
 
   function navigateSuggestions(event: KeyboardEvent) {
@@ -189,7 +194,7 @@
     const buttons =
       suggestionList?.querySelectorAll<HTMLButtonElement>("button");
     if (!buttons?.length) return;
-    const targets = [input, ...buttons];
+    const targets = [lookupInput(), ...buttons];
     const index = targets.findIndex((target) => target === event.currentTarget);
     if (index < 0) return;
     event.preventDefault();
@@ -218,7 +223,7 @@
   }
 </script>
 
-<div class="suggestion-picker" data-suggestion-field={field}>
+<div class="suggestion-picker" data-suggestion-field={field} bind:this={picker}>
   <label for={id}
     >Find {field === "reviewer_ids"
       ? "reviewers"
@@ -226,13 +231,13 @@
         ? "issues"
         : field.replaceAll("_", " ")}</label
   >
-  <input
+  <TextInput
     {id}
+    density="dense"
     name={selection ? field : undefined}
     type="search"
     autocomplete="off"
     aria-describedby={selection ? `${id}-hint` : undefined}
-    bind:this={input}
     bind:value={query}
     onkeydown={(event) => {
       if (event.key === "Enter") event.preventDefault();
@@ -249,7 +254,9 @@
     <p class="hint" role="status">{helper}</p>
   {/if}
   {#if status === "error"}
-    <button type="button" onclick={() => retry++}>Retry suggestions</button>
+    <Button type="button" density="dense" onclick={() => retry++}
+      >Retry suggestions</Button
+    >
   {/if}
   {#if options.length}
     <ul
@@ -258,31 +265,40 @@
     >
       {#each options as item (item.value)}
         <li>
-          <button
+          <Button
+            class="lookup-option"
             type="button"
+            density="dense"
             onclick={() => selectExact(item.value)}
-            onkeydown={navigateSuggestions}>{item.label}</button
+            onkeydown={navigateSuggestions}>{item.label}</Button
           >
         </li>
       {/each}
     </ul>
   {/if}
-  <button type="button" onclick={addExact} disabled={!query.trim()}>
+  <Button
+    type="button"
+    density="dense"
+    onclick={addExact}
+    disabled={!query.trim()}
+  >
     {isId ? "Add exact ID" : "Add exact value"}
-  </button>
+  </Button>
   {#if selection}
     {#if selection.values.length}
       <ul class="selected-values" aria-label={`Selected ${field}`}>
         {#each selection.values as value (value)}
           <li>
             <span>{value}</span>
-            <button
+            <Button
               type="button"
+              density="dense"
+              class="lookup-remove"
               aria-label={`Remove selected ${value}`}
               onclick={() => {
                 selection?.onremove(value);
-                input.focus();
-              }}>Remove</button
+                lookupInput()?.focus();
+              }}>Remove</Button
             >
           </li>
         {/each}
@@ -301,42 +317,19 @@
 <style>
   .suggestion-picker {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
     min-width: 0;
     gap: 0.25rem;
   }
   label {
     font-size: 0.8125rem;
   }
-  input,
-  button {
-    box-sizing: border-box;
-    min-height: 2rem;
-    border: 1px solid var(--lp-color-border-default, #ccc);
-    border-radius: 0.25rem;
-    color: var(--lp-color-text-default, #222);
-    background: var(--lp-color-background-default, #fff);
-    font: inherit;
-  }
-  input {
-    width: 100%;
-    padding: 0.25rem 0.5rem;
-    appearance: none;
-  }
-  button {
-    appearance: none;
-    cursor: pointer;
-    padding: 0.25rem 0.625rem;
-  }
-  button:disabled {
-    cursor: default;
-    opacity: 0.55;
-  }
-  input:focus-visible,
-  button:focus-visible {
-    outline: 2px solid var(--lp-color-brand-default, #06c);
-    outline-offset: 1px;
+  .suggestion-picker :global(.text-input) {
+    width: min(100%, 17.5rem);
   }
   ul {
+    width: 100%;
     max-height: 10rem;
     overflow: auto;
     margin: 0.25rem 0;
@@ -346,9 +339,13 @@
   li {
     margin: 0.25rem 0;
   }
-  li button {
-    width: 100%;
+  li :global(.lookup-option) {
+    max-width: 100%;
     text-align: left;
+  }
+  li :global(.lookup-option .button-content) {
+    min-width: 0;
+    white-space: normal;
     overflow-wrap: anywhere;
   }
   .selected-values li {
@@ -361,9 +358,8 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  .selected-values button {
+  .selected-values :global(.lookup-remove) {
     flex-shrink: 0;
-    width: auto;
   }
   .hint {
     margin: 0.25rem 0;
