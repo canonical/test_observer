@@ -82,12 +82,24 @@ path = [
     "frontend/web/manifest.json",
     "frontend/sveltekit/package-lock.json",
     "frontend/sveltekit/package.json",
-    "frontend/sveltekit/static/families.json",
     "frontend/sveltekit/static/robots.txt",
     "frontend/sveltekit/tsconfig.json",
     "frontend/sveltekit/src/lib/assets/*.png"
 ]
 SPDX-FileCopyrightText = "2023 Canonical Ltd."
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = [
+    "frontend/lib/models/family.freezed.dart",
+    "frontend/lib/models/family.g.dart",
+    "frontend/lib/providers/families.g.dart",
+    "frontend/lib/providers/family_artefacts.g.dart",
+    "frontend/lib/providers/issues_filters.freezed.dart",
+    "frontend/lib/providers/issues_filters.g.dart",
+    "frontend/lib/providers/rerun_details.g.dart"
+]
+SPDX-FileCopyrightText = "2026 Canonical Ltd."
 SPDX-License-Identifier = "GPL-3.0-only"
 
 [[annotations]]

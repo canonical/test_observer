@@ -16,10 +16,11 @@
 import uuid
 from datetime import UTC, datetime
 
+import pytest
 from fastapi.testclient import TestClient
 
 from test_observer.common.enums import Permission
-from test_observer.data_access.models_enums import FamilyName, TestExecutionStatus
+from test_observer.data_access.models_enums import TestExecutionStatus
 from tests.conftest import make_authenticated_request
 from tests.data_generator import DataGenerator
 
@@ -132,8 +133,8 @@ class TestSearchTestExecutions:
         assert tr2.id not in tr_ids
 
     def test_filter_by_family_with_no_result(self, test_client: TestClient, generator: DataGenerator):
-        snap_artefact = generator.gen_artefact(family=FamilyName.snap, name=_uid("snap"))
-        deb_artefact = generator.gen_artefact(family=FamilyName.deb, name=_uid("deb"))
+        snap_artefact = generator.gen_artefact(family="snap", name=_uid("snap"))
+        deb_artefact = generator.gen_artefact(family="deb", name=_uid("deb"))
         env = generator.gen_environment()
 
         snap_build = generator.gen_artefact_build(snap_artefact)
@@ -275,6 +276,32 @@ class TestSearchTestExecutions:
         te_ids = {item["id"] for item in response.json()["test_executions"]}
         assert te_a.id in te_ids
         assert te_b.id not in te_ids
+
+    @pytest.mark.parametrize("multiple", [False, True])
+    def test_filter_by_artefact_ids(self, test_client: TestClient, generator: DataGenerator, multiple: bool):
+        artefacts = [
+            generator.gen_artefact(track="1"),
+            generator.gen_artefact(track="1", branch="testing"),
+            generator.gen_artefact(track="2"),
+        ]
+        environment = generator.gen_environment()
+        executions = [
+            generator.gen_test_execution(generator.gen_artefact_build(artefact), environment) for artefact in artefacts
+        ]
+        selected = executions[:2] if multiple else executions[:1]
+
+        response = make_authenticated_request(
+            lambda: test_client.get(
+                "/v1/test-executions",
+                params={"artefact_ids": [execution.artefact_build.artefact_id for execution in selected]},
+            ),
+            Permission.view_test,
+        )
+
+        assert response.status_code == 200
+        assert {execution["id"] for execution in response.json()["test_executions"]} == {
+            execution.id for execution in selected
+        }
 
     def test_filter_by_artefact_version(self, test_client: TestClient, generator: DataGenerator):
         artefact_a = generator.gen_artefact(name=_uid("artefact"), version="1.0")
@@ -454,12 +481,14 @@ class TestSearchTestExecutions:
         assert len(data["test_executions"]) == 1
         assert data["count"] == 1
 
-    def test_invalid_family_returns_422(self, test_client: TestClient):
+    def test_unknown_family_returns_no_matches(self, test_client: TestClient):
         response = make_authenticated_request(
             lambda: test_client.get("/v1/test-executions?families=not_a_family"),
             Permission.view_test,
         )
-        assert response.status_code == 422
+        assert response.status_code == 200
+        assert response.json()["count"] == 0
+        assert response.json()["test_executions"] == []
 
     def test_no_results_for_nonexistent_artefact(self, test_client: TestClient):
         response = make_authenticated_request(

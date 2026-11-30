@@ -17,19 +17,10 @@ export type TestExecutionStatus =
 
 export type ExecutionMetadata = Record<string, string[]>;
 
-/** Values of the backend FamilyName schema in backend/schemata/openapi.json. */
-export const FAMILY_NAMES = [
-  "snap",
-  "deb",
-  "charm",
-  "image",
-  "solution",
-] as const;
+export type FamilyName = string;
 
-export type FamilyName = (typeof FAMILY_NAMES)[number];
-
-export function isFamilyName(value: string): value is FamilyName {
-  return FAMILY_NAMES.some((family) => family === value);
+export interface FamilyResponse {
+  name: FamilyName;
 }
 
 export type TestResultStatus = "PASSED" | "FAILED" | "SKIPPED";
@@ -138,7 +129,6 @@ export interface ArtefactResponse {
   created_at: string;
   bug_link: string;
   jira_issue: string | null;
-  risk: string;
   all_environment_reviews_count: number;
   completed_environment_reviews_count: number;
   bundled_builds?: ArtefactBuildMinimalResponse[];

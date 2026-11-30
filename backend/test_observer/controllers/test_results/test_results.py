@@ -40,7 +40,6 @@ from test_observer.data_access.models import (
     TestResult,
 )
 from test_observer.data_access.models_enums import (
-    FamilyName,
     TestExecutionStatus,
     TestResultStatus,
 )
@@ -171,8 +170,12 @@ def _search_with_result_details(
 )
 def search_test_results(
     families: Annotated[
-        list[FamilyName] | None,
+        list[str] | None,
         Query(description="Filter by artefact families (e.g., charm,snap)"),
+    ] = None,
+    artefact_ids: Annotated[
+        list[int] | None,
+        Query(description="Filter by exact artefact IDs"),
     ] = None,
     artefacts: Annotated[
         list[str] | None,
@@ -255,6 +258,7 @@ def search_test_results(
     """
     filters = TestResultSearchFilters(
         families=families or [],
+        artefact_ids=artefact_ids or [],
         artefacts=artefacts or [],
         artefact_versions=artefact_versions or [],
         artefact_stages=artefact_stages or [],

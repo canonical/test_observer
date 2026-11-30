@@ -357,7 +357,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/FamilyName"
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -520,7 +520,8 @@
             "in": "query",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/FamilyName"
+              "type": "string",
+              "title": "Family"
             }
           },
           {
@@ -708,7 +709,7 @@
                 {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/FamilyName"
+                    "type": "string"
                   }
                 },
                 {
@@ -719,6 +720,27 @@
               "title": "Families"
             },
             "description": "Filter by artefact families (e.g., charm,snap)"
+          },
+          {
+            "name": "artefact_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by exact artefact IDs",
+              "title": "Artefact Ids"
+            },
+            "description": "Filter by exact artefact IDs"
           },
           {
             "name": "artefacts",
@@ -1456,7 +1478,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/FamilyName"
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -1533,7 +1555,7 @@
                 {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/FamilyName"
+                    "type": "string"
                   }
                 },
                 {
@@ -1625,8 +1647,9 @@
             "in": "query",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/FamilyName",
-              "description": "Artefact family"
+              "type": "string",
+              "description": "Artefact family",
+              "title": "Family"
             },
             "description": "Artefact family"
           },
@@ -2488,7 +2511,7 @@
                 {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/FamilyName"
+                    "type": "string"
                   }
                 },
                 {
@@ -2785,7 +2808,7 @@
                 {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/FamilyName"
+                    "type": "string"
                   }
                 },
                 {
@@ -2968,7 +2991,7 @@
                 {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/FamilyName"
+                    "type": "string"
                   }
                 },
                 {
@@ -3385,7 +3408,7 @@
                 {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/FamilyName"
+                    "type": "string"
                   }
                 },
                 {
@@ -3677,7 +3700,7 @@
                 {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/FamilyName"
+                    "type": "string"
                   }
                 },
                 {
@@ -3688,6 +3711,27 @@
               "title": "Families"
             },
             "description": "Filter by artefact families (e.g., charm,snap)"
+          },
+          {
+            "name": "artefact_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by exact artefact IDs",
+              "title": "Artefact Ids"
+            },
+            "description": "Filter by exact artefact IDs"
           },
           {
             "name": "artefacts",
@@ -4231,7 +4275,7 @@
                 {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/FamilyName"
+                    "type": "string"
                   }
                 },
                 {
@@ -4242,6 +4286,27 @@
               "title": "Families"
             },
             "description": "Exact artefact family values; repeat for OR"
+          },
+          {
+            "name": "artefact_ids",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "integer"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exact artefact IDs; repeat for OR",
+              "title": "Artefact Ids"
+            },
+            "description": "Exact artefact IDs; repeat for OR"
           },
           {
             "name": "test_result_statuses",
@@ -6416,7 +6481,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/FamilyName"
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -6877,7 +6942,9 @@
       "ArtefactCreate": {
         "properties": {
           "family": {
-            "$ref": "#/components/schemas/FamilyName"
+            "type": "string",
+            "maxLength": 100,
+            "title": "Family"
           },
           "name": {
             "type": "string",
@@ -7036,7 +7103,9 @@
             "default": ""
           },
           "family": {
-            "$ref": "#/components/schemas/FamilyName"
+            "type": "string",
+            "maxLength": 100,
+            "title": "Family"
           },
           "stage": {
             "type": "string",
@@ -7111,7 +7180,8 @@
             "title": "Name"
           },
           "family": {
-            "$ref": "#/components/schemas/FamilyName"
+            "type": "string",
+            "title": "Family"
           },
           "stage": {
             "anyOf": [
@@ -7243,12 +7313,14 @@
           "family": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/FamilyName"
+                "type": "string",
+                "maxLength": 100
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Family"
           },
           "stage": {
             "anyOf": [
@@ -7379,7 +7451,9 @@
             "default": ""
           },
           "family": {
-            "$ref": "#/components/schemas/FamilyName"
+            "type": "string",
+            "maxLength": 100,
+            "title": "Family"
           },
           "stage": {
             "type": "string",
@@ -7462,7 +7536,8 @@
             "title": "Name"
           },
           "family": {
-            "$ref": "#/components/schemas/FamilyName"
+            "type": "string",
+            "title": "Family"
           },
           "stage": {
             "anyOf": [
@@ -8518,17 +8593,6 @@
         ],
         "title": "FamilyCreate"
       },
-      "FamilyName": {
-        "type": "string",
-        "enum": [
-          "snap",
-          "deb",
-          "charm",
-          "image",
-          "solution"
-        ],
-        "title": "FamilyName"
-      },
       "FamilyResponse": {
         "properties": {
           "name": {
@@ -8797,7 +8861,7 @@
           },
           "families": {
             "items": {
-              "$ref": "#/components/schemas/FamilyName"
+              "type": "string"
             },
             "type": "array",
             "title": "Families"
@@ -9001,7 +9065,7 @@
           },
           "families": {
             "items": {
-              "$ref": "#/components/schemas/FamilyName"
+              "type": "string"
             },
             "type": "array",
             "title": "Families"
@@ -9201,7 +9265,8 @@
             "title": "Ci Link"
           },
           "family": {
-            "$ref": "#/components/schemas/FamilyName"
+            "type": "string",
+            "title": "Family"
           },
           "test_execution": {
             "$ref": "#/components/schemas/TestExecutionResponse"
@@ -9519,7 +9584,8 @@
             "title": "Track"
           },
           "family": {
-            "$ref": "#/components/schemas/FamilyName"
+            "type": "string",
+            "title": "Family"
           }
         },
         "type": "object",
@@ -10723,10 +10789,17 @@
         "properties": {
           "families": {
             "items": {
-              "$ref": "#/components/schemas/FamilyName"
+              "type": "string"
             },
             "type": "array",
             "title": "Families"
+          },
+          "artefact_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Artefact Ids"
           },
           "artefacts": {
             "items": {
@@ -11423,10 +11496,17 @@
         "properties": {
           "families": {
             "items": {
-              "$ref": "#/components/schemas/FamilyName"
+              "type": "string"
             },
             "type": "array",
             "title": "Families"
+          },
+          "artefact_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Artefact Ids"
           },
           "artefacts": {
             "items": {

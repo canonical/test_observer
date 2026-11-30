@@ -41,7 +41,7 @@ from test_observer.data_access.models import (
     TestPlan,
     TestResult,
 )
-from test_observer.data_access.models_enums import FamilyName, TestExecutionStatus, TestResultStatus
+from test_observer.data_access.models_enums import TestExecutionStatus, TestResultStatus
 from test_observer.data_access.setup import get_db
 
 from .filter_test_results import filter_test_results
@@ -82,9 +82,8 @@ def get_test_results_search_page(
         bool,
         Query(description="Include the exact total count; null is returned when false"),
     ] = True,
-    families: Annotated[
-        list[FamilyName] | None, Query(description="Exact artefact family values; repeat for OR")
-    ] = None,
+    families: Annotated[list[str] | None, Query(description="Exact artefact family values; repeat for OR")] = None,
+    artefact_ids: Annotated[list[int] | None, Query(description="Exact artefact IDs; repeat for OR")] = None,
     test_result_statuses: Annotated[
         list[TestResultStatus] | None,
         Query(description="Exact result status values; repeat for OR"),
@@ -147,6 +146,7 @@ def get_test_results_search_page(
         "offset",
         "include_count",
         "families",
+        "artefact_ids",
         "test_result_statuses",
         "artefacts",
         "artefact_versions",
@@ -281,6 +281,7 @@ def get_test_results_search_page(
 
     filters = TestResultSearchFilters(
         families=families or [],
+        artefact_ids=artefact_ids or [],
         test_result_statuses=test_result_statuses or [],
         artefacts=artefacts or [],
         artefact_versions=artefact_versions or [],
@@ -394,7 +395,7 @@ def get_test_results_search_page(
                     name=result.test_execution.artefact_build.artefact.name,
                     version=result.test_execution.artefact_build.artefact.version,
                     track=result.test_execution.artefact_build.artefact.track,
-                    family=FamilyName(result.test_execution.artefact_build.artefact.family),
+                    family=result.test_execution.artefact_build.artefact.family,
                 ),
                 artefact_build=SearchPageArtefactBuild(
                     architecture=result.test_execution.artefact_build.architecture,

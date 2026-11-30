@@ -51,7 +51,7 @@ class SearchPageArtefact(BaseModel):
     name: str
     version: str
     track: str
-    family: FamilyName
+    family: str
 
 
 class SearchPageArtefactBuild(BaseModel):
