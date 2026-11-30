@@ -1805,11 +1805,13 @@
   }
 
   .search-filter-panel {
+    --filter-panel-top: 0px;
     position: fixed;
-    inset: 0 0 0 auto;
+    inset: var(--filter-panel-top) 0 auto auto;
     z-index: 20;
     box-sizing: border-box;
     width: min(33.5rem, 100vw);
+    height: calc(100dvh - var(--filter-panel-top));
     max-width: none;
     max-height: none;
     margin: 0;
@@ -2169,7 +2171,7 @@
     }
 
     .search-filter-panel {
-      inset: 3rem 0 0;
+      --filter-panel-top: 3rem;
       width: 100%;
     }
   }
