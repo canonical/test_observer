@@ -8,29 +8,32 @@
 
   let {
     filters,
+    familyLabel,
     onselect,
   }: {
     filters: SearchFilters;
+    familyLabel: (value: string) => string;
     onselect: (key: FilterKey, trigger: HTMLButtonElement) => void;
   } = $props();
 
+  // Match the drawer's top-to-bottom order, including both Created bounds.
   const filterGroups: { key: FilterKey; label: string }[] = [
     { key: "from_date", label: "Created — From" },
     { key: "until_date", label: "Created — Until" },
     { key: "families", label: "Family" },
-    { key: "test_result_statuses", label: "Result status" },
     { key: "artefacts", label: "Artefact" },
-    { key: "artefact_versions", label: "Version" },
-    { key: "artefact_tracks", label: "Track" },
-    { key: "environments", label: "Environment" },
-    { key: "test_cases", label: "Test case" },
-    { key: "test_plans", label: "Test plan" },
-    { key: "template_ids", label: "Template ID" },
     { key: "artefact_stages", label: "Stage" },
-    { key: "test_execution_statuses", label: "Execution status" },
-    { key: "artefact_is_archived", label: "Artefact archived" },
-    { key: "rerun_is_requested", label: "Rerun requested" },
-    { key: "execution_is_latest", label: "Execution version" },
+    { key: "artefact_is_archived", label: "Archived" },
+    { key: "test_cases", label: "Test Case" },
+    { key: "test_execution_statuses", label: "Execution Status" },
+    { key: "rerun_is_requested", label: "Rerun Requested" },
+    { key: "execution_is_latest", label: "Latest Execution" },
+    { key: "test_result_statuses", label: "Result status" },
+    { key: "artefact_tracks", label: "Track" },
+    { key: "artefact_versions", label: "Version" },
+    { key: "environments", label: "Environment" },
+    { key: "test_plans", label: "Test Plan" },
+    { key: "template_ids", label: "Template ID" },
     { key: "issues", label: "Issues" },
     { key: "reviewer_ids", label: "Reviewers" },
     { key: "execution_metadata", label: "Execution metadata" },
@@ -44,6 +47,7 @@
         return value === null ? [] : [value];
       }
       case "families":
+        return filters.families.map(familyLabel);
       case "test_result_statuses":
       case "artefacts":
       case "artefact_versions":

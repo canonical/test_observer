@@ -209,13 +209,7 @@
     | "from_date"
     | "until_date";
   type TextListKey = Extract<DraftKey, SearchFilterListKey>;
-  type CompactListKey =
-    "artefact_versions" | "artefact_tracks" | "template_ids";
-  const compactListKeys = new Set<TextListKey>([
-    "artefact_versions",
-    "artefact_tracks",
-    "template_ids",
-  ]);
+  type ListEntryKey = "artefact_versions" | "artefact_tracks" | "template_ids";
   type SelectionLookupKey =
     "artefacts" | "test_cases" | "environments" | "test_plans";
 
@@ -226,10 +220,8 @@
         filters.test_result_statuses,
       ),
       artefacts: formatSearchFilterText(filters.artefacts),
-      artefact_versions: formatCompactSearchFilterText(
-        filters.artefact_versions,
-      ),
-      artefact_tracks: formatCompactSearchFilterText(filters.artefact_tracks),
+      artefact_versions: formatSearchFilterText(filters.artefact_versions),
+      artefact_tracks: formatSearchFilterText(filters.artefact_tracks),
       environments: formatSearchFilterText(filters.environments),
       test_cases: formatSearchFilterText(filters.test_cases),
       test_plans: formatSearchFilterText(filters.test_plans),
@@ -262,6 +254,7 @@
   ];
   let draftAdvanced = $state<SearchFilters>(emptySearchFilters());
   let stageEntryText = $state("");
+  let customStageOpen = $state(false);
   let draftValues = $state<Record<DraftKey, string>>(
     draftTextFor(emptySearchFilters()),
   );
@@ -304,9 +297,10 @@
   const draftFilters = $derived.by(() => {
     const filters = { ...draftAdvanced };
     for (const { key } of filterFields) {
-      const split = compactListKeys.has(key)
-        ? splitCompactSearchFilterText
-        : splitSearchFilterText;
+      const split =
+        key === "template_ids"
+          ? splitCompactSearchFilterText
+          : splitSearchFilterText;
       filters[key] = split(draftValues[key]) as SearchFilters[typeof key];
     }
     filters.from_date = draftValues.from_date.trim() || null;
@@ -541,6 +535,7 @@
       draftValues = draftTextFor(parsed.filters);
       draftAdvanced = parsed.filters;
       stageEntryText = "";
+      customStageOpen = false;
       editedDraftKeys = [];
       clearAllRequested = false;
     });
@@ -824,6 +819,7 @@
     draftValues = draftTextFor(empty);
     draftAdvanced = empty;
     stageEntryText = "";
+    customStageOpen = false;
     editedDraftKeys = [];
     clearAllRequested = true;
     selectionPickerGeneration += 1;
@@ -833,6 +829,17 @@
     if (stageEntryText.trim() === "") return;
     toggleStage(stageEntryText, true);
     stageEntryText = "";
+    customStageOpen = false;
+    filterDrawerBody
+      ?.querySelector<HTMLInputElement>("#filter-other-stage")
+      ?.focus();
+  }
+
+  function familyLabel(value: string) {
+    const name = data.artefactFamilies.find(
+      (family) => family.api_name === value,
+    )?.name;
+    return name ? name.charAt(0).toUpperCase() + name.slice(1) : value;
   }
 
   function toggleStage(stage: string, checked: boolean) {
@@ -1088,9 +1095,7 @@
               toggleListChoice(key, option, event.currentTarget.checked)}
           />
           {key === "families"
-            ? (data.artefactFamilies.find(
-                (family) => family.api_name === option,
-              )?.friendly_name ?? option)
+            ? familyLabel(option)
             : SEARCH_RESULT_STATUSES.some((status) => status === option)
               ? option[0]?.toUpperCase() + option.slice(1).toLowerCase()
               : `Unsupported: ${option}`}
@@ -1100,25 +1105,38 @@
   </fieldset>
 {/snippet}
 
-{#snippet textFilter(key: CompactListKey, label: string)}
+{#snippet textFilter(key: ListEntryKey, label: string)}
   <div
     class="filter-control"
     data-search-filter-key={key}
     class:filter-group-highlighted={highlightedFilterKey === key}
   >
     <label for="filter-{key}">{label}</label>
-    <TextInput
-      id="filter-{key}"
-      name={key}
-      density="dense"
-      autocomplete="off"
-      aria-describedby="filter-{key}-hint"
-      bind:value={draftValues[key]}
-      oninput={() => editDraft(key)}
-    />
-    <p id="filter-{key}-hint" class="filter-hint">
-      Separate values with commas. Use <code>\,</code> for a literal comma.
-    </p>
+    {#if key === "template_ids"}
+      <TextInput
+        id="filter-{key}"
+        name={key}
+        density="dense"
+        autocomplete="off"
+        aria-describedby="filter-{key}-hint"
+        bind:value={draftValues[key]}
+        oninput={() => editDraft(key)}
+      />
+      <p id="filter-{key}-hint" class="filter-hint">
+        Separate values with commas. Use <code>\,</code> for a literal comma.
+      </p>
+    {:else}
+      <textarea
+        id="filter-{key}"
+        name={key}
+        rows="1"
+        aria-describedby="filter-{key}-hint"
+        bind:value={draftValues[key]}
+        oninput={() => editDraft(key)}></textarea>
+      <p id="filter-{key}-hint" class="filter-hint">
+        Enter one value per line.
+      </p>
+    {/if}
   </div>
 {/snippet}
 
@@ -1199,6 +1217,7 @@
   {#if !isInvalid}
     <AppliedSearchFilterChips
       filters={appliedFilters}
+      {familyLabel}
       onselect={openFilterForFilter}
     />
   {/if}
@@ -1246,9 +1265,6 @@
       {/if}
       <section class="created-section" aria-labelledby="search-created-label">
         <h3 id="search-created-label">Created</h3>
-        <p id="search-created-note" class="filter-hint">
-          Times are UTC and inclusive.
-        </p>
         <div class="date-bounds">
           {#each dateBounds as { key, label } (key)}
             <div
@@ -1283,6 +1299,9 @@
             </div>
           {/each}
         </div>
+        <p id="search-created-note" class="filter-hint">
+          All times are in UTC.
+        </p>
       </section>
 
       {@render choices("families", familyOptions)}
@@ -1309,25 +1328,44 @@
               {stage === "" ? "(none)" : stage}
             </label>
           {/each}
+          <label>
+            <Checkbox
+              id="filter-other-stage"
+              checked={customStageOpen}
+              onchange={(event) => {
+                customStageOpen = event.currentTarget.checked;
+                if (!customStageOpen) stageEntryText = "";
+              }}
+            />
+            Other
+          </label>
+          {#if customStageOpen}
+            <div class="inline-entry other-stage-entry">
+              <TextInput
+                id="filter-stage-entry"
+                aria-label="Custom stage"
+                density="dense"
+                autocomplete="off"
+                bind:value={stageEntryText}
+                onkeydown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    addExactStage();
+                  }
+                }}
+              />
+              <Button
+                type="button"
+                density="dense"
+                onclick={addExactStage}
+                disabled={!stageEntryText.trim()}>Add</Button
+              >
+            </div>
+          {/if}
         </div>
         <p class="filter-hint">
           Note: (none) matches an explicitly empty stage.
         </p>
-        <label for="filter-stage-entry">Exact stage</label>
-        <div class="inline-entry">
-          <TextInput
-            id="filter-stage-entry"
-            density="dense"
-            autocomplete="off"
-            bind:value={stageEntryText}
-          />
-          <Button
-            type="button"
-            density="dense"
-            onclick={addExactStage}
-            disabled={!stageEntryText.trim()}>Add</Button
-          >
-        </div>
       </fieldset>
 
       <label
@@ -1847,6 +1885,13 @@
     flex-direction: column;
   }
 
+  @media (width > 68rem) {
+    /* Wrap chips before the drawer so the next chip remains clickable. */
+    .filters-open :global(.applied-filters) {
+      max-width: calc(100% - 33.5rem);
+    }
+  }
+
   .filter-panel-header {
     display: flex;
     flex: 0 0 auto;
@@ -1917,7 +1962,8 @@
     font-size: 0.875rem;
   }
 
-  .filter-control input:not([type="checkbox"]):not([type="radio"]) {
+  .filter-control input:not([type="checkbox"]):not([type="radio"]),
+  .filter-control textarea {
     box-sizing: border-box;
     width: 100%;
     min-height: 2rem;
@@ -1927,6 +1973,11 @@
     border: 1px solid var(--lp-color-border-default, #ccc);
     border-radius: 0.25rem;
     font: inherit;
+  }
+
+  .filter-control textarea {
+    field-sizing: content;
+    resize: vertical;
   }
 
   .advanced-control {
@@ -1969,6 +2020,10 @@
     min-width: 0;
   }
 
+  .other-stage-entry {
+    flex-basis: 100%;
+  }
+
   [data-search-filter-key] {
     transition:
       background-color 200ms ease,
@@ -1998,6 +2053,7 @@
   }
 
   .filter-control input:focus-visible,
+  .filter-control textarea:focus-visible,
   .filter-control button:focus-visible {
     outline: 2px solid var(--lp-color-brand-default, #06c);
     outline-offset: 1px;

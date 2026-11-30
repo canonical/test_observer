@@ -41,6 +41,9 @@
       : suggestions,
   );
   const isId = $derived(field === "issues" || field === "reviewer_ids");
+  const useExactValueHint = $derived(
+    field === "artefacts" || field === "test_cases",
+  );
   const invalidIdQuery = $derived(
     isId &&
       query.trim() !== "" &&
@@ -289,7 +292,11 @@
       onclick={addExact}
       disabled={!query.trim()}
     >
-      {isId ? "Add exact ID" : "Add exact value"}
+      {isId
+        ? "Add exact ID"
+        : useExactValueHint
+          ? "Add exact value (if not shown)"
+          : "Add exact value"}
     </Button>
     {#if selection && query}
       <Button type="button" density="dense" onclick={clearInput}
@@ -299,8 +306,8 @@
   </div>
   {#if selection && query}
     <p class="hint">
-      Choose a suggestion or add an exact value. Only added values are used in
-      Search.
+      Choose a suggestion or add an exact value.{#if !useExactValueHint}
+        Only added values are used in Search.{/if}
     </p>
   {/if}
   {#if selection}

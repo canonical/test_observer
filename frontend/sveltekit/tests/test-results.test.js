@@ -265,8 +265,8 @@ async function addExactLookupValue(target, field, value) {
   dispatchBrowserEvent(input, "input");
   await settlePromises();
   const picker = target.querySelector(`[data-suggestion-field="${field}"]`);
-  const add = [...(picker?.querySelectorAll("button") ?? [])].find(
-    (button) => button.textContent.trim() === "Add exact value",
+  const add = [...(picker?.querySelectorAll("button") ?? [])].find((button) =>
+    button.textContent.trim().startsWith("Add exact value"),
   );
   assert.ok(add);
   add.click();
@@ -1170,6 +1170,26 @@ void test("filter drawer keeps results visible and requires explicit Search to a
   assert.equal(toggle.getAttribute("aria-haspopup"), "dialog");
   assert.equal(toggle.getAttribute("aria-expanded"), "true");
   assert.equal(dialog.contains(target.ownerDocument.activeElement), true);
+  const created = dialog.querySelector(".created-section");
+  assert.ok(created);
+  assert.equal(
+    created.lastElementChild.textContent.trim(),
+    "All times are in UTC.",
+  );
+  assert.equal(
+    created.querySelector('label[for="filter-until_date"]')?.textContent.trim(),
+    "Until",
+  );
+  assert.match(
+    dialog.querySelector('[data-search-filter-key="families"]')?.textContent ??
+      "",
+    /\bSnaps\b/,
+  );
+  assert.doesNotMatch(
+    dialog.querySelector('[data-search-filter-key="families"]')?.textContent ??
+      "",
+    /Snap Testing/,
+  );
   assert.equal(dialog.querySelector('button[type="submit"]'), null);
   assert.deepEqual(
     [...dialog.querySelectorAll(".filter-panel-body > *")].map(
@@ -2133,7 +2153,7 @@ for (const [field, endpoint] of [
   });
 }
 
-void test("compact list editors preserve literal commas, backslashes and whitespace", async () => {
+void test("list editors preserve literal commas, backslashes and whitespace", async () => {
   assert.ok(harness);
   harness.resetApi();
   const params = new URLSearchParams({
@@ -2148,14 +2168,14 @@ void test("compact list editors preserve literal commas, backslashes and whitesp
   await settlePromises();
   openFilterDrawer(target);
   await settlePromises();
-  const versions = /** @type {HTMLInputElement} */ (
+  const versions = /** @type {HTMLTextAreaElement} */ (
     /** @type {unknown} */ (
-      target.querySelector('input[name="artefact_versions"]')
+      target.querySelector('textarea[name="artefact_versions"]')
     )
   );
   assert.ok(versions);
-  assert.equal(versions.value, "v\\,1");
-  versions.value += ",v2";
+  assert.equal(versions.value, "v,1");
+  versions.value += "\nv2";
   dispatchBrowserEvent(versions, "input");
   await settlePromises();
   assert.equal(harness.requests.length, 1);
@@ -2265,6 +2285,9 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   stageInput.checked = true;
   dispatchBrowserEvent(stageInput, "change");
   await settlePromises();
+  assert.equal(target.querySelector("#filter-stage-entry"), null);
+  clickButton(target, "#filter-other-stage");
+  await settlePromises();
   const stageEntry = target.querySelector("#filter-stage-entry");
   assert.ok(
     stageEntry,
@@ -2275,6 +2298,12 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   dispatchBrowserEvent(stageEntry, "input");
   await settlePromises();
   clickButton(target, '.advanced-control button[type="button"]');
+  await settlePromises();
+  assert.equal(target.querySelector("#filter-stage-entry"), null);
+  assert.equal(
+    target.ownerDocument.activeElement,
+    target.querySelector("#filter-other-stage"),
+  );
 
   const archived = target.querySelector('[name="artefact_is_archived"]');
   assert.ok(archived);
@@ -2630,29 +2659,27 @@ void test("applied filter chips reflect valid URL state across filter types", as
     ...target.querySelectorAll(".applied-filters button[aria-label]"),
   ];
   const names = chips.map((chip) => chip.getAttribute("aria-label"));
-  for (const name of [
+  assert.deepEqual(names, [
     "Open Created — From filter: 2026-01-01T00:00:00Z",
     "Open Created — Until filter: 2026-01-31T23:59:59Z",
     'Open Family filter: ["snap","deb"]',
-    'Open Result status filter: ["PASSED"]',
     'Open Artefact filter: ["artifact-a"]',
-    'Open Version filter: ["1.2.3"]',
-    'Open Track filter: ["stable"]',
-    'Open Environment filter: ["lab-a"]',
-    'Open Test case filter: ["smoke-case"]',
-    'Open Test plan filter: ["nightly-plan"]',
     'Open Stage filter: ["","edge","(none)","explicitly empty stage"]',
-    'Open Execution status filter: ["IN_PROGRESS"]',
+    "Open Archived filter: No",
+    'Open Test Case filter: ["smoke-case"]',
+    'Open Execution Status filter: ["IN_PROGRESS"]',
+    "Open Rerun Requested filter: No",
+    "Open Latest Execution filter: Older only",
+    'Open Result status filter: ["PASSED"]',
+    'Open Track filter: ["stable"]',
+    'Open Version filter: ["1.2.3"]',
+    'Open Environment filter: ["lab-a"]',
+    'Open Test Plan filter: ["nightly-plan"]',
     'Open Template ID filter: ["template-a"]',
-    "Open Artefact archived filter: No",
-    "Open Rerun requested filter: No",
-    "Open Execution version filter: Older only",
     "Open Issues filter: Issue #11, Issue #12",
     "Open Reviewers filter: Has no reviewer",
     'Open Execution metadata filter: [["device: type","arm64, revision 1"],["meta; category","value; with comma, colon:"]]',
-  ]) {
-    assert.ok(names.includes(name), `missing chip ${name}`);
-  }
+  ]);
   assert.equal(chips.length, 19);
   const familyChip = chips.find(
     (chip) =>
