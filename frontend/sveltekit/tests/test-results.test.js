@@ -501,16 +501,7 @@ void test("Details fetches on demand and renders complete text without breaking 
       : Promise.resolve(makePage([row])),
   );
   const { component, target } = mountInDocument({
-    artefactFamilies: [
-      {
-        name: "configured-route",
-        friendly_name: "Configured family",
-        api_name: "snap",
-        stages: [],
-        columns: [],
-        filters: [],
-      },
-    ],
+    artefactFamilies: [{ name: "snap" }],
   });
   await settlePromises();
 
@@ -539,6 +530,7 @@ void test("Details fetches on demand and renders complete text without breaking 
   );
   assert.ok(dialog, target.innerHTML);
   assert.match(dialog.textContent, /template-5/);
+  assert.match(dialog.textContent, /Snap Testing/);
   assert.match(dialog.textContent, /Search detail issue/);
   assert.equal(dialog.querySelector("script"), null);
   assert.equal(dialog.querySelector("pre")?.textContent, log);
@@ -546,7 +538,7 @@ void test("Details fetches on demand and renders complete text without breaking 
     target
       .querySelector('a[aria-label="View Run for details-case"]')
       ?.getAttribute("href"),
-    "/custom/base/configured-route/205?testExecutionId=105&testResultId=5",
+    "/custom/base/family/snap/205?testExecutionId=105&testResultId=5",
   );
 
   const close = [...dialog.querySelectorAll("button")].find(

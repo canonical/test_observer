@@ -278,7 +278,8 @@ def test_search_page_details_are_lazy_and_return_only_modal_data(
     db_session: Session,
     generator: DataGenerator,
 ):
-    result, issue_id, _reviewer_id, _unique = _create_advanced_search_result(generator)
+    family = generator.gen_family(name="details-custom-family")
+    result, issue_id, _reviewer_id, _unique = _create_advanced_search_result(generator, family=family.name)
     io_log = "<script>globalThis.pwned = true</script>\n" + "x" * 100_000
     result.io_log = io_log
     db_session.flush()
@@ -308,6 +309,7 @@ def test_search_page_details_are_lazy_and_return_only_modal_data(
         "issues",
     }
     assert body["test_result"]["io_log"] == io_log
+    assert body["artefact"]["family"] == family.name
     assert body["test_execution"]["execution_metadata"] == {
         "device:🌱": ["arm64, revision: 1"],
     }

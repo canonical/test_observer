@@ -7,7 +7,8 @@
     DescriptionList,
     Modal,
   } from "@canonical/svelte-ds-app-launchpad";
-  import type { Family } from "$lib/types";
+  import { familyTitle } from "$lib/families";
+  import type { FamilyResponse } from "$lib/types/openapi";
   import type { SearchPageDetailsResponse } from "$lib/types/test-results-search-page-details";
 
   let {
@@ -23,7 +24,7 @@
     active: boolean;
     loading: boolean;
     error: string | null;
-    families: Family[];
+    families: FamilyResponse[] | null;
     onclose: () => void;
     onretry: () => void;
   } = $props();
@@ -31,7 +32,7 @@
   const id = $props.id();
   let open = $derived(active);
   const family = $derived(
-    families.find((candidate) => candidate.api_name === result?.artefact.family),
+    families?.find((candidate) => candidate.name === result?.artefact.family),
   );
   const metadata = $derived(
     Object.entries(result?.test_execution.execution_metadata ?? {}).sort(
@@ -88,7 +89,7 @@
             <h3 id={`${id}-artefact`}>Artefact</h3>
             <DescriptionList layout="list" class="scalar-details">
               <DescriptionList.Item name="Family">
-                {value(family ? family.friendly_name : result.artefact.family)}
+                {value(family ? familyTitle(family) : result.artefact.family)}
               </DescriptionList.Item>
               <DescriptionList.Item name="Name">{value(result.artefact.name)}</DescriptionList.Item>
               <DescriptionList.Item name="Version">{value(result.artefact.version)}</DescriptionList.Item>

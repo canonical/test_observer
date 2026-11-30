@@ -539,7 +539,7 @@ def get_search_page_result_details(
             name=artefact.name,
             version=artefact.version,
             track=artefact.track,
-            family=FamilyName(artefact.family),
+            family=artefact.family,
         ),
         artefact_build=SearchPageDetailsArtefactBuild(architecture=artefact_build.architecture),
     )

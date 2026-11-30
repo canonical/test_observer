@@ -9630,7 +9630,8 @@
             "title": "Track"
           },
           "family": {
-            "$ref": "#/components/schemas/FamilyName"
+            "type": "string",
+            "title": "Family"
           }
         },
         "type": "object",

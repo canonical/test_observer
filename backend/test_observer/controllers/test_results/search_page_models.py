@@ -20,7 +20,6 @@ from pydantic import BaseModel, HttpUrl
 
 from test_observer.controllers.execution_metadata.models import ExecutionMetadata
 from test_observer.data_access.models_enums import (
-    FamilyName,
     IssueSource,
     IssueStatus,
     TestExecutionStatus,
@@ -110,7 +109,7 @@ class SearchPageDetailsArtefact(BaseModel):
     name: str
     version: str
     track: str
-    family: FamilyName
+    family: str
 
 
 class SearchPageDetailsArtefactBuild(BaseModel):
