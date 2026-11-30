@@ -56,6 +56,10 @@ jobs:
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
       - name: Build docs
         run: |
+          # The base checkout may still reference packages that have since been
+          # removed from PyPI. Use the PR's current docs toolchain for both source
+          # trees; this job compares generated URLs, not dependency manifests.
+          cp compare/docs/requirements.txt base/docs/requirements.txt
           for dir in compare base; do
             pushd ${dir}/docs
             make install
