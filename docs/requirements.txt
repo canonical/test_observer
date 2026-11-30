@@ -29,5 +29,6 @@ sphinx-sitemap
 sphinxcontrib-mermaid
 
 # Vale dependencies
-rst2html
+# rst2html is provided by docutils; the standalone package is no longer published.
+docutils
 vale
