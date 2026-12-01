@@ -2185,6 +2185,7 @@ void test("list editors preserve literal commas, backslashes and whitespace", as
   assert.deepEqual(applied.getAll("artefact_versions"), ["v,1", "v2"]);
   assert.deepEqual(applied.getAll("artefact_tracks"), [" edge "]);
   assert.deepEqual(applied.getAll("template_ids"), ["a\\,b\nc"]);
+  assert.ok(target.querySelector('textarea[name="template_ids"]'));
   await unmountFromDocument(component, target);
 });
 
@@ -2344,9 +2345,25 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   templateInput.value = "template-42";
   dispatchBrowserEvent(templateInput, "input");
 
-  const issueAny = target.querySelector('[name="issues-mode"][value="any"]');
-  assert.ok(issueAny);
-  /** @type {HTMLInputElement} */ (/** @type {unknown} */ (issueAny)).click();
+  for (const [field, mode] of [
+    ["issues", "any"],
+    ["reviewer_ids", "ids"],
+  ]) {
+    const select = /** @type {HTMLSelectElement | null} */ (
+      /** @type {unknown} */ (
+        target.querySelector(`select[name="${field}-mode"]`)
+      )
+    );
+    assert.ok(select);
+    assert.equal(select.value, "");
+    assert.equal(
+      target.querySelector(`[data-suggestion-field="${field}"] input`),
+      null,
+    );
+    select.value = mode;
+    dispatchBrowserEvent(select, "change");
+  }
+  await settlePromises();
   const reviewerInput = target.querySelector(
     '[data-suggestion-field="reviewer_ids"] input',
   );
@@ -2357,6 +2374,10 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   dispatchBrowserEvent(reviewerInput, "input");
   await settlePromises();
   clickButton(target, '[data-suggestion-field="reviewer_ids"] button');
+  assert.match(
+    target.textContent,
+    /AND across categories · OR within each category/,
+  );
 
   for (const [name, value] of [
     ["metadata-category", "os"],
@@ -2406,6 +2427,38 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   assert.equal(request.searchParams.get("artefact_is_archived"), "false");
   assert.equal(request.searchParams.get("reviewer_ids"), "42");
   assert.equal(target.querySelector('[role="alert"]'), null);
+
+  openFilterDrawer(target);
+  await settlePromises();
+  for (const [field, mode] of [
+    ["issues", "any"],
+    ["reviewer_ids", "ids"],
+  ]) {
+    const select = /** @type {HTMLSelectElement | null} */ (
+      /** @type {unknown} */ (
+        target.querySelector(`select[name="${field}-mode"]`)
+      )
+    );
+    assert.ok(select);
+    assert.equal(select.value, mode);
+    select.value = "";
+    dispatchBrowserEvent(select, "change");
+  }
+  await settlePromises();
+  assert.equal(
+    target.querySelector('[data-suggestion-field="reviewer_ids"] input'),
+    null,
+  );
+  assert.equal(
+    new URL(harness.currentSearchUrl()).searchParams.get("reviewer_ids"),
+    "42",
+  );
+  clickButton(target, '.filter-actions button[type="submit"]');
+  await settlePromises();
+  const cleared = new URL(harness.currentSearchUrl()).searchParams;
+  assert.equal(cleared.has("issues"), false);
+  assert.equal(cleared.has("reviewer_ids"), false);
+  assert.equal(cleared.get("execution_metadata"), metadata);
   await unmountFromDocument(component, target);
 });
 

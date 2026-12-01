@@ -59,7 +59,6 @@
   import type { SearchPageDetailsResponse } from "$lib/types/test-results-search-page-details";
   import {
     emptySearchFilters,
-    formatCompactSearchFilterText,
     formatSearchFilterText,
     parseSearchFilters,
     searchFilterQueryKey,
@@ -68,7 +67,6 @@
     SEARCH_RESULT_STATUSES,
     serializeSearchFilters,
     splitSearchFilterText,
-    splitCompactSearchFilterText,
     validateSearchFilters,
     type SearchFilterListKey,
     type SearchFilters,
@@ -225,7 +223,7 @@
       environments: formatSearchFilterText(filters.environments),
       test_cases: formatSearchFilterText(filters.test_cases),
       test_plans: formatSearchFilterText(filters.test_plans),
-      template_ids: formatCompactSearchFilterText(filters.template_ids),
+      template_ids: formatSearchFilterText(filters.template_ids),
       from_date: filters.from_date ?? "",
       until_date: filters.until_date ?? "",
     };
@@ -253,6 +251,11 @@
     { key: "until_date", label: "Until" },
   ];
   let draftAdvanced = $state<SearchFilters>(emptySearchFilters());
+  type IdFilterKey = "issues" | "reviewer_ids";
+  let specificIdEntry = $state<Record<IdFilterKey, boolean>>({
+    issues: false,
+    reviewer_ids: false,
+  });
   let stageEntryText = $state("");
   let customStageOpen = $state(false);
   let draftValues = $state<Record<DraftKey, string>>(
@@ -297,11 +300,9 @@
   const draftFilters = $derived.by(() => {
     const filters = { ...draftAdvanced };
     for (const { key } of filterFields) {
-      const split =
-        key === "template_ids"
-          ? splitCompactSearchFilterText
-          : splitSearchFilterText;
-      filters[key] = split(draftValues[key]) as SearchFilters[typeof key];
+      filters[key] = splitSearchFilterText(
+        draftValues[key],
+      ) as SearchFilters[typeof key];
     }
     filters.from_date = draftValues.from_date.trim() || null;
     filters.until_date = draftValues.until_date.trim() || null;
@@ -329,12 +330,6 @@
     "FAILED",
     "PASSED",
   ] as const;
-  const issueIds = $derived(
-    Array.isArray(draftAdvanced.issues) ? draftAdvanced.issues : [],
-  );
-  const reviewerIds = $derived(
-    Array.isArray(draftAdvanced.reviewer_ids) ? draftAdvanced.reviewer_ids : [],
-  );
   const draftFamilyValidationFailed = $derived(
     !clearAllRequested &&
       data.familyNamesError &&
@@ -534,6 +529,7 @@
       draftFilterKey = key;
       draftValues = draftTextFor(parsed.filters);
       draftAdvanced = parsed.filters;
+      specificIdEntry = { issues: false, reviewer_ids: false };
       stageEntryText = "";
       customStageOpen = false;
       editedDraftKeys = [];
@@ -818,6 +814,7 @@
     const empty = emptySearchFilters();
     draftValues = draftTextFor(empty);
     draftAdvanced = empty;
+    specificIdEntry = { issues: false, reviewer_ids: false };
     stageEntryText = "";
     customStageOpen = false;
     editedDraftKeys = [];
@@ -869,12 +866,9 @@
     editDraft(key);
   }
 
-  function setIdMode(
-    key: "issues" | "reviewer_ids",
-    mode: "ids" | "any" | "none",
-  ) {
-    if (mode === "ids") draftAdvanced[key] = [];
-    else draftAdvanced[key] = mode;
+  function setIdMode(key: IdFilterKey, mode: string) {
+    specificIdEntry[key] = mode === "ids";
+    draftAdvanced[key] = mode === "any" || mode === "none" ? mode : [];
     editDraft(key);
   }
 
@@ -891,6 +885,7 @@
       ? draftAdvanced[key]
       : [];
     draftAdvanced[key] = existing.filter((value) => value !== id);
+    specificIdEntry[key] = true;
     editDraft(key);
   }
 
@@ -1112,32 +1107,69 @@
     class:filter-group-highlighted={highlightedFilterKey === key}
   >
     <label for="filter-{key}">{label}</label>
-    {#if key === "template_ids"}
-      <TextInput
-        id="filter-{key}"
-        name={key}
-        density="dense"
-        autocomplete="off"
-        aria-describedby="filter-{key}-hint"
-        bind:value={draftValues[key]}
-        oninput={() => editDraft(key)}
-      />
-      <p id="filter-{key}-hint" class="filter-hint">
-        Separate values with commas. Use <code>\,</code> for a literal comma.
-      </p>
-    {:else}
-      <textarea
-        id="filter-{key}"
-        name={key}
-        rows="1"
-        aria-describedby="filter-{key}-hint"
-        bind:value={draftValues[key]}
-        oninput={() => editDraft(key)}></textarea>
-      <p id="filter-{key}-hint" class="filter-hint">
-        Enter one value per line.
-      </p>
-    {/if}
+    <textarea
+      id="filter-{key}"
+      name={key}
+      rows="1"
+      aria-describedby="filter-{key}-hint"
+      bind:value={draftValues[key]}
+      oninput={() => editDraft(key)}></textarea>
+    <p id="filter-{key}-hint" class="filter-hint">Enter one value per line.</p>
   </div>
+{/snippet}
+
+{#snippet idFilter(
+  key: IdFilterKey,
+  title: string,
+  label: string,
+  singular: string,
+)}
+  {@const value = draftAdvanced[key]}
+  {@const mode = Array.isArray(value)
+    ? value.length || specificIdEntry[key]
+      ? "ids"
+      : ""
+    : value}
+  <fieldset
+    class="filter-control advanced-control"
+    data-search-filter-key={key}
+    class:filter-group-highlighted={highlightedFilterKey === key}
+  >
+    <legend>{title}</legend>
+    <Select
+      name={`${key}-mode`}
+      aria-label={`${title} filter mode`}
+      density="dense"
+      value={mode}
+      onchange={(event) => setIdMode(key, event.currentTarget.value)}
+    >
+      <option value="">No filter</option>
+      <option value="any">Has any {singular}</option>
+      <option value="none">Has no {singular}</option>
+      <option value="ids">Specific IDs</option>
+    </Select>
+    {#if mode === "ids" && Array.isArray(value)}
+      <SearchSuggestionPicker
+        field={key}
+        onselect={(values) => addIds(key, values)}
+      />
+      {#if value.length}
+        <ul class="selected-ids" aria-label={`Selected ${singular} IDs`}>
+          {#each value as id (id)}
+            <li>
+              {label} #{id}
+              <Button
+                type="button"
+                density="dense"
+                aria-label={`Remove ${singular} ${id}`}
+                onclick={() => removeId(key, id)}>Remove</Button
+              >
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    {/if}
+  </fieldset>
 {/snippet}
 
 {#snippet selectionLookup(key: SelectionLookupKey, label: string)}
@@ -1491,111 +1523,9 @@
 
       {@render textFilter("template_ids", "Template ID")}
 
-      <fieldset
-        class="filter-control advanced-control"
-        data-search-filter-key="issues"
-        class:filter-group-highlighted={highlightedFilterKey === "issues"}
-      >
-        <legend>Issues</legend>
-        <div class="choice-list">
-          <label
-            ><input
-              type="radio"
-              name="issues-mode"
-              value="ids"
-              checked={Array.isArray(draftAdvanced.issues)}
-              onchange={() => setIdMode("issues", "ids")}
-            /> Specific IDs</label
-          >
-          <label
-            ><input
-              type="radio"
-              name="issues-mode"
-              value="any"
-              checked={draftAdvanced.issues === "any"}
-              onchange={() => setIdMode("issues", "any")}
-            /> Has any issue</label
-          >
-          <label
-            ><input
-              type="radio"
-              name="issues-mode"
-              value="none"
-              checked={draftAdvanced.issues === "none"}
-              onchange={() => setIdMode("issues", "none")}
-            /> Has no issue</label
-          >
-        </div>
-        {#if Array.isArray(draftAdvanced.issues)}
-          <SearchSuggestionPicker
-            field="issues"
-            onselect={(values) => addIds("issues", values)}
-          />
-          <ul class="selected-ids" aria-label="Selected issue IDs">
-            {#each issueIds as id (id)}<li>
-                Issue #{id}
-                <button
-                  type="button"
-                  aria-label="Remove issue {id}"
-                  onclick={() => removeId("issues", id)}>Remove</button
-                >
-              </li>{/each}
-          </ul>
-        {/if}
-      </fieldset>
+      {@render idFilter("issues", "Issues", "Issue", "issue")}
 
-      <fieldset
-        class="filter-control advanced-control"
-        data-search-filter-key="reviewer_ids"
-        class:filter-group-highlighted={highlightedFilterKey === "reviewer_ids"}
-      >
-        <legend>Reviewers</legend>
-        <div class="choice-list">
-          <label
-            ><input
-              type="radio"
-              name="reviewer_ids-mode"
-              value="ids"
-              checked={Array.isArray(draftAdvanced.reviewer_ids)}
-              onchange={() => setIdMode("reviewer_ids", "ids")}
-            /> Specific IDs</label
-          >
-          <label
-            ><input
-              type="radio"
-              name="reviewer_ids-mode"
-              value="any"
-              checked={draftAdvanced.reviewer_ids === "any"}
-              onchange={() => setIdMode("reviewer_ids", "any")}
-            /> Has any reviewer</label
-          >
-          <label
-            ><input
-              type="radio"
-              name="reviewer_ids-mode"
-              value="none"
-              checked={draftAdvanced.reviewer_ids === "none"}
-              onchange={() => setIdMode("reviewer_ids", "none")}
-            /> Has no reviewer</label
-          >
-        </div>
-        {#if Array.isArray(draftAdvanced.reviewer_ids)}
-          <SearchSuggestionPicker
-            field="reviewer_ids"
-            onselect={(values) => addIds("reviewer_ids", values)}
-          />
-          <ul class="selected-ids" aria-label="Selected reviewer IDs">
-            {#each reviewerIds as id (id)}<li>
-                Reviewer #{id}
-                <button
-                  type="button"
-                  aria-label="Remove reviewer {id}"
-                  onclick={() => removeId("reviewer_ids", id)}>Remove</button
-                >
-              </li>{/each}
-          </ul>
-        {/if}
-      </fieldset>
+      {@render idFilter("reviewer_ids", "Reviewers", "Reviewer", "reviewer")}
 
       <div
         class="filter-control metadata-control"
@@ -1993,12 +1923,6 @@
     align-items: center;
     gap: 0.4rem;
     margin: 0.3rem 0;
-  }
-
-  .choice-list input[type="radio"] {
-    width: auto;
-    min-height: auto;
-    accent-color: var(--lp-color-brand-default, #06c);
   }
 
   .choice-list:has(:global(input[type="checkbox"])) {

@@ -115,10 +115,8 @@
   }
 </script>
 
-<p class="hint">
-  AND across categories · OR among values within each category.
-</p>
-<ul aria-label="Execution metadata conditions">
+<p class="hint">AND across categories · OR within each category</p>
+<ul aria-label="Metadata conditions">
   {#each value as condition (condition.category)}
     <li>
       <strong>{JSON.stringify(condition.category)}</strong>
@@ -145,35 +143,39 @@
     name="metadata-category"
     bind:value={category}
     list={`${id}-categories`}
+    placeholder="Select or search a category"
     autocomplete="off"
     onfocus={() => (enabled = true)}
   />
   <datalist id={`${id}-categories`}>
     {#each categories as item (item)}<option value={item}></option>{/each}
   </datalist>
-  <label for={`${id}-value`}>Value</label>
+  <label for={`${id}-value`}
+    >{category ? `Value for ${category}` : "Value"}</label
+  >
   <input
     id={`${id}-value`}
     name="metadata-value"
     bind:value={metadataValue}
     list={`${id}-values`}
+    placeholder="Select or search a value"
     autocomplete="off"
   />
   <datalist id={`${id}-values`}>
     {#each values as item (item)}<option value={item}></option>{/each}
   </datalist>
   <p class="hint" role="status">
-    {suggestionStatus === "idle"
-      ? "Focus to load metadata suggestions, or enter exact values."
-      : suggestionStatus === "loading"
-        ? "Loading metadata suggestions…"
-        : suggestionStatus === "error"
-          ? "Metadata suggestions unavailable. Enter exact category and value to continue."
-          : Object.keys(known).length === 0
-            ? "No metadata suggestions. Exact category and value entry is available."
-            : "Choose known values or enter exact values."}
+    {#if suggestionStatus === "loading"}Loading metadata…
+    {:else if suggestionStatus === "error"}Could not load suggestions. Exact
+      values are still available.
+    {:else if suggestionStatus === "ready"}
+      {#if !Object.keys(known).length}No known metadata. Exact values can still
+        be entered.
+      {:else if category && !known[category]?.length}No known values for this
+        category.{/if}
+    {/if}
   </p>
-  <p class="hint">1–200 Unicode characters per category and value.</p>
+  <p class="hint">1–200 characters per category and value.</p>
   <button type="button" onclick={add}>Add pair</button>
 </div>
 {#if error}<p role="alert">{error}</p>{/if}
