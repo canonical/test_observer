@@ -47,6 +47,8 @@ from test_observer.data_access.repository import (
     get_artefact_identity,
     get_or_create,
     get_or_create_environments,
+    merge_flat_fields_into_attributes,
+    sync_flat_fields_to_attributes,
 )
 from test_observer.data_access.setup import get_db
 from test_observer.external_apis.jira import get_jira_client
@@ -339,6 +341,10 @@ class StartTestExecutionController:
             case StartSolutionTestExecutionRequest():
                 creation_kwargs["attributes"] = self.request.attributes
 
+        creation_kwargs["attributes"] = merge_flat_fields_into_attributes(
+            creation_kwargs.get("attributes"), filter_kwargs | creation_kwargs
+        )
+
         with map_family_fk_violation(self.db, "artefact_family_fkey", self.request.family, ("body", "family")):
             self.artefact = get_or_create(
                 self.db, Artefact, filter_kwargs=filter_kwargs, creation_kwargs=creation_kwargs
@@ -365,6 +371,7 @@ class StartTestExecutionController:
         request = self.request
         if isinstance(request, StartSolutionTestExecutionRequest) and "attributes" in request.model_fields_set:
             self.artefact.attributes = request.attributes
+            sync_flat_fields_to_attributes(self.artefact)
 
     def _resolve_arch(self) -> str:
         if self.request.arch is not None:

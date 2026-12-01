@@ -55,7 +55,9 @@ from test_observer.data_access.repository import (
     get_families,
     get_or_create,
     get_or_create_environments,
+    merge_flat_fields_into_attributes,
     populate_expected_environment_status,
+    sync_flat_fields_to_attributes,
 )
 from test_observer.data_access.setup import get_db
 from test_observer.users.user_injection import get_current_user
@@ -95,6 +97,7 @@ def create_artefact(
     identity = get_artefact_identity(fields)
     if not any(value.strip() for key, value in identity.items() if key != "family"):
         raise HTTPException(status_code=422, detail="Artefact identity must not be empty.")
+    fields["attributes"] = merge_flat_fields_into_attributes(fields["attributes"], fields)
     with map_family_fk_violation(db, "artefact_family_fkey", request.family, ("body", "family")):
         artefact = get_or_create(
             db,
@@ -346,6 +349,7 @@ def patch_artefact(
     if "attributes" in request.model_fields_set:
         # attributes is non-nullable in the DB; an explicit null in the request clears it to {}.
         artefact.attributes = request.attributes if request.attributes is not None else {}
+        sync_flat_fields_to_attributes(artefact)
     if "expected_environments" in request.model_fields_set and request.expected_environments is not None:
         artefact.expected_environments = get_or_create_environments(
             db,

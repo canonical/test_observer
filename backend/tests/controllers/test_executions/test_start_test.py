@@ -296,6 +296,33 @@ def test_start_test_serializes_initial_expectations(
                 cleanup.commit()
 
 
+@pytest.mark.parametrize(
+    "request_data,expected_attributes",
+    [
+        (snap_test_request, {"track": "22", "store": "ubuntu"}),
+        (deb_test_request, {"series": "jammy", "repo": "main"}),
+        (charm_test_request, {"track": "22"}),
+        (
+            image_test_request,
+            {key: image_test_request[key] for key in ("os", "release", "sha256", "owner", "image_url")},
+        ),
+    ],
+    ids=["snap", "deb", "charm", "image"],
+)
+def test_start_test_mirrors_flat_fields_in_attributes(
+    execute: Execute,
+    db_session: Session,
+    request_data: dict[str, Any],
+    expected_attributes: dict[str, str],
+) -> None:
+    response = execute(request_data)
+
+    assert response.status_code == 200
+    test_execution = db_session.get(TestExecution, response.json()["id"])
+    assert test_execution is not None
+    assert test_execution.artefact_build.artefact.attributes == expected_attributes
+
+
 def test_start_test_creates_new_solution_with_attributes(
     execute: Execute,
     db_session: Session,
