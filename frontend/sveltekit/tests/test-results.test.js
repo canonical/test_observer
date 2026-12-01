@@ -2783,3 +2783,92 @@ void test("stale Search 401 session checks cannot mutate shared auth state", asy
     await unmountFromDocument(component, target);
   }
 });
+
+void test("overlapping cancelled Search session checks restore the settled admin state", async () => {
+  assert.ok(harness);
+  harness.resetAuth();
+  const admin = {
+    id: 42,
+    email: "admin@example.com",
+    name: "Admin User",
+    launchpad_handle: null,
+    teams: [],
+    is_admin: true,
+  };
+  /** @param {typeof admin} user */
+  const responseFor = (user) =>
+    new Response(JSON.stringify(user), {
+      headers: { "Content-Type": "application/json" },
+    });
+  assert.equal(
+    await harness.userStore.refresh(() => Promise.resolve(responseFor(admin))),
+    "authenticated",
+  );
+  assert.equal(harness.userStore.isConfirmedAdmin, true);
+
+  const earlierResponse = deferred();
+  const latestResponse = deferred();
+  const earlierController = new AbortController();
+  const latestController = new AbortController();
+  const earlierRefresh = harness.userStore.refresh(
+    () => earlierResponse.promise,
+    earlierController.signal,
+  );
+  const latestRefresh = harness.userStore.refresh(
+    () => latestResponse.promise,
+    latestController.signal,
+  );
+
+  earlierController.abort();
+  latestController.abort();
+  earlierResponse.resolve(responseFor(admin));
+  assert.equal(await earlierRefresh, "unknown");
+  latestResponse.resolve(responseFor(admin));
+  assert.equal(await latestRefresh, "unknown");
+
+  assert.deepEqual(harness.userStore.current, admin);
+  assert.equal(harness.userStore.isConfirmedAdmin, true);
+});
+
+void test("a cancelled superseded Search session check cannot replace a newer settled result", async () => {
+  assert.ok(harness);
+  harness.resetAuth();
+  const existingUser = {
+    id: 7,
+    email: "user@example.com",
+    name: "Regular User",
+    launchpad_handle: null,
+    teams: [],
+    is_admin: false,
+  };
+  const admin = { ...existingUser, is_admin: true };
+  /** @param {typeof existingUser} user */
+  const responseFor = (user) =>
+    new Response(JSON.stringify(user), {
+      headers: { "Content-Type": "application/json" },
+    });
+  assert.equal(
+    await harness.userStore.refresh(() =>
+      Promise.resolve(responseFor(existingUser)),
+    ),
+    "authenticated",
+  );
+
+  const earlierResponse = deferred();
+  const earlierController = new AbortController();
+  const earlierRefresh = harness.userStore.refresh(
+    () => earlierResponse.promise,
+    earlierController.signal,
+  );
+  assert.equal(
+    await harness.userStore.refresh(() => Promise.resolve(responseFor(admin))),
+    "authenticated",
+  );
+  assert.equal(harness.userStore.isConfirmedAdmin, true);
+
+  earlierController.abort();
+  earlierResponse.resolve(new Response("{}", { status: 401 }));
+  assert.equal(await earlierRefresh, "unknown");
+  assert.deepEqual(harness.userStore.current, admin);
+  assert.equal(harness.userStore.isConfirmedAdmin, true);
+});

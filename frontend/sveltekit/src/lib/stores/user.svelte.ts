@@ -30,6 +30,10 @@ export type AuthStatus = "authenticated" | "unauthenticated" | "unknown";
 class UserStore {
   current = $state<User | null>(null);
   private sessionConfirmedAdmin = $state(false);
+  // Keep the last completed authorization result separately from the
+  // fail-closed value exposed while a refresh is pending. A later overlapping
+  // refresh must not mistake that temporary value for the settled baseline.
+  private settledSessionConfirmedAdmin = false;
   private refreshGeneration = 0;
 
   get isConfirmedAdmin(): boolean {
@@ -61,7 +65,7 @@ class UserStore {
   ): Promise<AuthStatus> {
     if (signal?.aborted) return "unknown";
     const generation = ++this.refreshGeneration;
-    const wasSessionConfirmedAdmin = this.sessionConfirmedAdmin;
+    const wasSessionConfirmedAdmin = this.settledSessionConfirmedAdmin;
     this.sessionConfirmedAdmin = false;
     const result = await fetchMe(fetch, signal);
     // A superseded response is not authorization evidence for its caller,
@@ -76,8 +80,14 @@ class UserStore {
     if (result.status === "authenticated") {
       this.current = result.user;
       this.sessionConfirmedAdmin = result.user.is_admin;
+      this.settledSessionConfirmedAdmin = result.user.is_admin;
     } else if (result.status === "unauthenticated") {
       this.current = null;
+      this.settledSessionConfirmedAdmin = false;
+    } else {
+      // An inconclusive, completed check fails closed. Unlike cancellation, it
+      // is the latest settled result and therefore replaces the old baseline.
+      this.settledSessionConfirmedAdmin = false;
     }
     // On "unknown", keep the cached profile for display, but the flag stays
     // false so stale admin status cannot expose mutation controls.
