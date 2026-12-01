@@ -7,10 +7,11 @@ import { familyDetailRoute } from "$lib/families";
 
 /** Build the configured artefact route focused on one Search result and run. */
 export function searchRunPath(
-  row: Pick<
-    TestResultSearchPageRow,
-    "test_result" | "test_execution" | "artefact"
-  >,
+  row: {
+    test_result: Pick<TestResultSearchPageRow["test_result"], "id">;
+    test_execution: Pick<TestResultSearchPageRow["test_execution"], "id">;
+    artefact: Pick<TestResultSearchPageRow["artefact"], "id" | "family">;
+  },
   families: readonly FamilyResponse[] | null,
   basePath: string,
 ): string | null {

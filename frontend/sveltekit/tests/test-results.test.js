@@ -169,11 +169,17 @@ function makeRow(id, name) {
       name,
       category: `category-${id}`,
       status: "PASSED",
+      template_id: `template-${id}`,
+      issues: [],
     },
     test_execution: {
       id: id + 100,
       environment: { name: `lab-${id}` },
       test_plan: `smoke-${id}`,
+      status: "PASSED",
+      rerun_is_requested: false,
+      execution_is_latest: true,
+      execution_metadata: [],
     },
     artefact: {
       id: id + 200,
@@ -181,6 +187,9 @@ function makeRow(id, name) {
       version: `1.${id}`,
       track: `stable-${id}`,
       family: "snap",
+      stage: "edge",
+      archived: false,
+      reviewers: [],
     },
     artefact_build: { architecture: `amd64-${id}` },
   };

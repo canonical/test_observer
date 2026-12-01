@@ -87,6 +87,21 @@
   import { searchRunPath } from "$lib/searchRunPath";
   import { FAMILIES_DEPENDENCY } from "$lib/familiesApi";
 
+  const optionalColumns = {
+    family: "Family",
+    stage: "Stage",
+    archived: "Archived",
+    executionStatus: "Execution Status",
+    rerunRequested: "Rerun Requested",
+    latestExecution: "Latest Execution",
+    templateId: "Template ID",
+    issues: "Issues",
+    reviewers: "Reviewers",
+    executionMetadata: "Execution Metadata",
+    environment: "Environment",
+    architecture: "Architecture",
+  } as const;
+
   type TestResultGridRow = Record<string, unknown> & {
     id: number;
     createdAt: string;
@@ -100,12 +115,13 @@
     environmentBuildArchitecture: string;
     testPlan: string;
     runHref: string | null;
-  };
+  } & Record<keyof typeof optionalColumns, string>;
 
   let { data }: PageProps = $props();
   const searchBasePath = resolve("").replace(/\/$/, "");
 
   let gridApi: SvGridApi<never, TestResultGridRow> | null = null;
+  let hiddenColumns: string[] | undefined;
   let detachAutosave: (() => void) | null = null;
   let saveCurrentView: (() => void) | null = null;
   let resizeWidthPersistence: ReturnType<
@@ -122,6 +138,9 @@
   });
 
   function clearGridPersistence() {
+    // Paging temporarily unmounts the grid. Keep visibility within this page,
+    // independently of the session-persisted column widths.
+    if (gridApi) hiddenColumns = gridApi.getState().hiddenColumns;
     saveCurrentView?.();
     saveCurrentView = null;
     detachAutosave?.();
@@ -137,6 +156,14 @@
   function handleApiReady(ready: SvGridApi<never, TestResultGridRow>) {
     clearGridPersistence();
     gridApi = ready;
+    if (hiddenColumns) {
+      // setState merges declared-hidden columns back in, even if the user
+      // explicitly showed them. Restore both shown and hidden columns.
+      const hidden = new Set(hiddenColumns);
+      for (const { id } of ready.getColumns()) {
+        ready.setColumnVisible(id, !hidden.has(id));
+      }
+    }
 
     // Keep fitColumns' effective widths out of autosaved state; only the
     // explicit widths reported by user resize actions belong in this view.
@@ -165,6 +192,32 @@
       version: row.artefact.version,
       environmentBuildArchitecture: `${row.test_execution.environment.name} / ${row.artefact_build.architecture}`,
       testPlan: row.test_execution.test_plan,
+      family: familyLabel(row.artefact.family),
+      stage: row.artefact.stage === "" ? "(none)" : row.artefact.stage,
+      archived: row.artefact.archived ? "Yes" : "No",
+      executionStatus: row.test_execution.status.replaceAll("_", " "),
+      rerunRequested: row.test_execution.rerun_is_requested ? "Yes" : "No",
+      latestExecution: row.test_execution.execution_is_latest ? "Yes" : "No",
+      templateId: row.test_result.template_id || "—",
+      issues:
+        row.test_result.issues
+          .map(({ id, key, title }) => `${key || `#${id}`} — ${title}`)
+          .join("; ") || "—",
+      reviewers:
+        row.artefact.reviewers
+          .map(
+            ({ id, name, launchpad_handle }) =>
+              [name, launchpad_handle ? `@${launchpad_handle}` : ""]
+                .filter(Boolean)
+                .join(" ") || `#${id}`,
+          )
+          .join("; ") || "—",
+      executionMetadata:
+        row.test_execution.execution_metadata
+          .map(({ category, value }) => `${category}: ${value}`)
+          .join("; ") || "—",
+      environment: row.test_execution.environment.name || "—",
+      architecture: row.artefact_build.architecture || "—",
       runHref: searchRunPath(row, data.artefactFamilies, searchBasePath),
     }));
   }
@@ -520,6 +573,12 @@
           ondetails: showDetails,
         }),
     },
+    ...Object.entries(optionalColumns).map(([field, header]) => ({
+      id: field,
+      field,
+      header,
+      visible: false,
+    })),
   ];
 
   $effect.pre(() => {
