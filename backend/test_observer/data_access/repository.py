@@ -319,6 +319,35 @@ def get_artefact_identity(fields: dict[str, Any]) -> dict[str, Any]:
     return identity
 
 
+# TODO(raul): remove later in TO-416 (flat-field writes are removed in TO-427)
+ARTEFACT_FLAT_FIELDS = (
+    "store",
+    "branch",
+    "track",
+    "series",
+    "repo",
+    "source",
+    "os",
+    "release",
+    "sha256",
+    "owner",
+    "image_url",
+)
+
+
+def merge_flat_fields_into_attributes(attributes: dict[str, Any] | None, fields: dict[str, Any]) -> dict[str, Any]:
+    """Return a new attributes dict with the non-empty flat fields overriding existing keys."""
+    flat_values = {field: str(value) for field in ARTEFACT_FLAT_FIELDS if (value := fields.get(field))}
+    return {**(attributes or {}), **flat_values}
+
+
+def sync_flat_fields_to_attributes(artefact: Artefact) -> None:
+    artefact.attributes = merge_flat_fields_into_attributes(
+        artefact.attributes,
+        {field: getattr(artefact, field) for field in ARTEFACT_FLAT_FIELDS},
+    )
+
+
 def get_or_create_environments(
     session: Session,
     environment_keys: Iterable[tuple[str, str]],

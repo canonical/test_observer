@@ -82,6 +82,17 @@ def test_create_empty_artefact(test_client: TestClient, db_session: Session, art
         assert db_session.query(model).count() == 0
 
 
+def test_create_artefact_mirrors_flat_fields_in_attributes(test_client: TestClient, artefact_request: dict[str, Any]):
+    request = artefact_request | {"store": "ubuntu", "attributes": {"client": "value", "track": "conflicting"}}
+
+    response = make_authenticated_request(
+        lambda: test_client.post("/v1/artefacts", json=request), Permission.change_artefact
+    )
+
+    assert response.status_code == 200
+    assert response.json()["attributes"] == {"client": "value", "track": "14", "store": "ubuntu"}
+
+
 def test_create_artefact_accepts_family_at_max_length(
     test_client: TestClient, generator: DataGenerator, artefact_request: dict[str, Any]
 ):
@@ -600,24 +611,25 @@ def test_artefact_signoff_disallow_reject(test_client: TestClient, test_executio
 
 
 def test_patch_artefact_updates_attributes(test_client: TestClient, generator: DataGenerator):
-    artefact = generator.gen_artefact(attributes={"old": "value"})
+    artefact = generator.gen_artefact(family="snap", track="latest", store="ubuntu", attributes={"old": "value"})
+    expected = {"new": "value", "nested": {"key": "value"}, "track": "latest", "store": "ubuntu"}
 
     response = make_authenticated_request(
         lambda: test_client.patch(
             f"/v1/artefacts/{artefact.id}",
-            json={"attributes": {"new": "value", "nested": {"key": "value"}}},
+            json={"attributes": {"new": "value", "nested": {"key": "value"}, "track": "other"}},
         ),
         Permission.change_artefact,
     )
 
     assert response.status_code == 200
-    assert response.json()["attributes"] == {"new": "value", "nested": {"key": "value"}}
+    assert response.json()["attributes"] == expected
 
     get_response = make_authenticated_request(
         lambda: test_client.get(f"/v1/artefacts/{artefact.id}"),
         Permission.view_artefact,
     )
-    assert get_response.json()["attributes"] == {"new": "value", "nested": {"key": "value"}}
+    assert get_response.json()["attributes"] == expected
 
 
 def test_patch_artefact_without_attributes_preserves_existing_attributes(
@@ -638,11 +650,12 @@ def test_patch_artefact_without_attributes_preserves_existing_attributes(
     assert response.json()["attributes"] == {"keep": "me"}
 
 
-def test_patch_artefact_with_explicit_null_attributes_clears_them(
+def test_patch_artefact_with_explicit_null_attributes_keeps_only_flat_fields(
     test_client: TestClient,
     generator: DataGenerator,
 ):
-    artefact = generator.gen_artefact(attributes={"old": "value"})
+    artefact = generator.gen_artefact(family="deb", series="noble", repo="main", attributes={"old": "value"})
+    expected = {"series": "noble", "repo": "main"}
 
     response = make_authenticated_request(
         lambda: test_client.patch(
@@ -653,13 +666,13 @@ def test_patch_artefact_with_explicit_null_attributes_clears_them(
     )
 
     assert response.status_code == 200
-    assert response.json()["attributes"] == {}
+    assert response.json()["attributes"] == expected
 
     get_response = make_authenticated_request(
         lambda: test_client.get(f"/v1/artefacts/{artefact.id}"),
         Permission.view_artefact,
     )
-    assert get_response.json()["attributes"] == {}
+    assert get_response.json()["attributes"] == expected
 
 
 def test_patch_artefact_replaces_expected_environments(test_client: TestClient, generator: DataGenerator):
