@@ -1832,6 +1832,7 @@
   loading={detailsLoading}
   error={detailsError}
   families={data.artefactFamilies}
+  basePath={searchBasePath}
   onclose={closeDetails}
   onretry={() => {
     if (selectedDetails)

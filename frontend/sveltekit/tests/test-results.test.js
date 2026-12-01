@@ -581,6 +581,18 @@ void test("Details fetches on demand and renders complete text without breaking 
   assert.match(dialog.textContent, /template-5/);
   assert.match(dialog.textContent, /Snap Testing/);
   assert.match(dialog.textContent, /Search detail issue/);
+  assert.equal(
+    dialog
+      .querySelector('a[aria-label="View issue ISSUE-700"]')
+      ?.getAttribute("href"),
+    "https://github.com/org/project/issues/700",
+  );
+  assert.equal(
+    dialog
+      .querySelector('a[aria-label="View Run for details-case"]')
+      ?.getAttribute("href"),
+    "/custom/base/configured-route/205?testExecutionId=105&testResultId=5",
+  );
   assert.equal(dialog.querySelector("script"), null);
   assert.equal(dialog.querySelector("pre")?.textContent, log);
   assert.equal(
