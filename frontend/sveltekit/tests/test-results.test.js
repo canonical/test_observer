@@ -2357,7 +2357,7 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
     assert.ok(select);
     assert.equal(select.value, "");
     assert.equal(
-      target.querySelector(`[data-suggestion-field="${field}"] input`),
+      target.querySelector(`[data-suggestion-field="${field}"] textarea`),
       null,
     );
     select.value = mode;
@@ -2365,14 +2365,25 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   }
   await settlePromises();
   const reviewerInput = target.querySelector(
-    '[data-suggestion-field="reviewer_ids"] input',
+    '[data-suggestion-field="reviewer_ids"] textarea',
   );
   assert.ok(reviewerInput);
-  /** @type {HTMLInputElement} */ (
+  const reviewerText = /** @type {HTMLTextAreaElement} */ (
     /** @type {unknown} */ (reviewerInput)
-  ).value = "42";
+  );
+  reviewerText.value = "42,43";
   dispatchBrowserEvent(reviewerInput, "input");
   await settlePromises();
+  assert.match(target.textContent, /Enter positive integer IDs, one per line/);
+  assert.ok(
+    target.querySelector(
+      '[data-suggestion-field="reviewer_ids"] button:disabled',
+    ),
+  );
+  reviewerText.value = "42\n43\n42";
+  dispatchBrowserEvent(reviewerInput, "input");
+  await settlePromises();
+  assert.equal(reviewerInput.getAttribute("rows"), "3");
   clickButton(target, '[data-suggestion-field="reviewer_ids"] button');
   assert.match(
     target.textContent,
@@ -2413,7 +2424,7 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   assert.equal(url.searchParams.get("execution_is_latest"), "false");
   assert.deepEqual(url.searchParams.getAll("template_ids"), ["template-42"]);
   assert.deepEqual(url.searchParams.getAll("issues"), ["any"]);
-  assert.deepEqual(url.searchParams.getAll("reviewer_ids"), ["42"]);
+  assert.deepEqual(url.searchParams.getAll("reviewer_ids"), ["42", "43"]);
   const metadata = url.searchParams.get("execution_metadata");
   assert.equal(
     metadata,
@@ -2425,7 +2436,7 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
     "custom-stage",
   ]);
   assert.equal(request.searchParams.get("artefact_is_archived"), "false");
-  assert.equal(request.searchParams.get("reviewer_ids"), "42");
+  assert.deepEqual(request.searchParams.getAll("reviewer_ids"), ["42", "43"]);
   assert.equal(target.querySelector('[role="alert"]'), null);
 
   openFilterDrawer(target);
@@ -2446,7 +2457,7 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   }
   await settlePromises();
   assert.equal(
-    target.querySelector('[data-suggestion-field="reviewer_ids"] input'),
+    target.querySelector('[data-suggestion-field="reviewer_ids"] textarea'),
     null,
   );
   assert.equal(

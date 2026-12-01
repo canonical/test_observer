@@ -27,6 +27,7 @@
     Button,
     Checkbox,
     Select,
+    Textarea,
     TextInput,
   } from "@canonical/svelte-ds-app-launchpad";
   import { SearchIcon } from "@canonical/svelte-icons";
@@ -1075,7 +1076,7 @@
     data-search-filter-key={key}
     class:filter-group-highlighted={highlightedFilterKey === key}
   >
-    <legend>{choiceLabels[key]}</legend>
+    <legend class="filter-heading">{choiceLabels[key]}</legend>
     {#if key === "families" && data.familyNamesError}
       <p class="filter-hint">Could not load the available families.</p>
     {/if}
@@ -1106,14 +1107,15 @@
     data-search-filter-key={key}
     class:filter-group-highlighted={highlightedFilterKey === key}
   >
-    <label for="filter-{key}">{label}</label>
-    <textarea
+    <label class="filter-heading" for="filter-{key}">{label}</label>
+    <Textarea
       id="filter-{key}"
       name={key}
-      rows="1"
+      rows={[1, 8]}
       aria-describedby="filter-{key}-hint"
       bind:value={draftValues[key]}
-      oninput={() => editDraft(key)}></textarea>
+      oninput={() => editDraft(key)}
+    />
     <p id="filter-{key}-hint" class="filter-hint">Enter one value per line.</p>
   </div>
 {/snippet}
@@ -1135,7 +1137,7 @@
     data-search-filter-key={key}
     class:filter-group-highlighted={highlightedFilterKey === key}
   >
-    <legend>{title}</legend>
+    <legend class="filter-heading">{title}</legend>
     <Select
       name={`${key}-mode`}
       aria-label={`${title} filter mode`}
@@ -1179,7 +1181,7 @@
     class:filter-group-highlighted={highlightedFilterKey === key}
     aria-labelledby="search-{key}-label"
   >
-    <h3 id="search-{key}-label" class="control-label">{label}</h3>
+    <h3 id="search-{key}-label" class="filter-heading">{label}</h3>
     {#key selectionPickerGeneration}
       <SearchSuggestionPicker
         field={key}
@@ -1296,7 +1298,7 @@
         </div>
       {/if}
       <section class="created-section" aria-labelledby="search-created-label">
-        <h3 id="search-created-label">Created</h3>
+        <h3 id="search-created-label" class="filter-heading">Created</h3>
         <div class="date-bounds">
           {#each dateBounds as { key, label } (key)}
             <div
@@ -1346,7 +1348,7 @@
         class:filter-group-highlighted={highlightedFilterKey ===
           "artefact_stages"}
       >
-        <legend>Stage</legend>
+        <legend class="filter-heading">Stage</legend>
         <div class="choice-list">
           {#each stageOptions as stage (stage)}
             <label>
@@ -1400,14 +1402,15 @@
         </p>
       </fieldset>
 
-      <label
+      <div
         class="filter-control"
-        for="filter-artefact-is-archived"
         data-search-filter-key="artefact_is_archived"
         class:filter-group-highlighted={highlightedFilterKey ===
           "artefact_is_archived"}
       >
-        Archived
+        <label class="filter-heading" for="filter-artefact-is-archived"
+          >Archived</label
+        >
         <Select
           id="filter-artefact-is-archived"
           name="artefact_is_archived"
@@ -1422,7 +1425,7 @@
           <option value="false">No</option>
           <option value="true">Yes</option>
         </Select>
-      </label>
+      </div>
 
       {@render selectionLookup("test_cases", "Test Case")}
 
@@ -1432,7 +1435,7 @@
         class:filter-group-highlighted={highlightedFilterKey ===
           "test_execution_statuses"}
       >
-        <legend>Execution Status</legend>
+        <legend class="filter-heading">Execution Status</legend>
         <div class="choice-list">
           {#each executionStatuses as status (status)}
             <label>
@@ -1463,14 +1466,15 @@
         </div>
       </fieldset>
 
-      <label
+      <div
         class="filter-control"
-        for="filter-rerun-is-requested"
         data-search-filter-key="rerun_is_requested"
         class:filter-group-highlighted={highlightedFilterKey ===
           "rerun_is_requested"}
       >
-        Rerun Requested
+        <label class="filter-heading" for="filter-rerun-is-requested"
+          >Rerun Requested</label
+        >
         <Select
           id="filter-rerun-is-requested"
           name="rerun_is_requested"
@@ -1485,16 +1489,17 @@
           <option value="false">No</option>
           <option value="true">Yes</option>
         </Select>
-      </label>
+      </div>
 
-      <label
+      <div
         class="filter-control"
-        for="filter-execution-is-latest"
         data-search-filter-key="execution_is_latest"
         class:filter-group-highlighted={highlightedFilterKey ===
           "execution_is_latest"}
       >
-        Latest Execution
+        <label class="filter-heading" for="filter-execution-is-latest"
+          >Latest Execution</label
+        >
         <Select
           id="filter-execution-is-latest"
           name="execution_is_latest"
@@ -1509,7 +1514,7 @@
           <option value="false">No</option>
           <option value="true">Yes</option>
         </Select>
-      </label>
+      </div>
 
       {@render choices("test_result_statuses", resultStatusOptions)}
 
@@ -1527,18 +1532,21 @@
 
       {@render idFilter("reviewer_ids", "Reviewers", "Reviewer", "reviewer")}
 
-      <div
+      <section
         class="filter-control metadata-control"
+        aria-labelledby="search-metadata-heading"
         data-search-filter-key="execution_metadata"
         class:filter-group-highlighted={highlightedFilterKey ===
           "execution_metadata"}
       >
-        <span class="control-label">Execution Metadata</span>
+        <h3 id="search-metadata-heading" class="filter-heading">
+          Execution Metadata
+        </h3>
         <SearchMetadataEditor
           bind:value={draftAdvanced.execution_metadata}
           onedit={() => editDraft("execution_metadata")}
         />
-      </div>
+      </section>
     </div>
   </dialog>
 
@@ -1863,20 +1871,22 @@
     border-bottom: 1px solid var(--lp-color-border-default, #ccc);
   }
 
-  .created-section h3,
-  .filter-panel-body > .filter-control > label,
-  .filter-panel-body > .filter-control > legend,
-  .control-label {
+  .filter-heading {
     margin: 0;
     padding: 0;
     font-size: 0.95rem;
     font-weight: 500;
+    line-height: 1.4;
+  }
+
+  legend.filter-heading {
+    margin-bottom: 0.25rem;
   }
 
   .date-bounds {
     display: grid;
     gap: 0.5rem;
-    margin-top: 0.375rem;
+    margin-top: 0.25rem;
   }
 
   .clear-date {
@@ -1892,8 +1902,7 @@
     font-size: 0.875rem;
   }
 
-  .filter-control input:not([type="checkbox"]):not([type="radio"]),
-  .filter-control textarea {
+  .filter-control input:not([type="checkbox"]):not([type="radio"]) {
     box-sizing: border-box;
     width: 100%;
     min-height: 2rem;
@@ -1905,8 +1914,8 @@
     font: inherit;
   }
 
-  .filter-control textarea {
-    field-sizing: content;
+  .filter-control > :global(.textarea) {
+    width: 100%;
     resize: vertical;
   }
 
@@ -1977,7 +1986,6 @@
   }
 
   .filter-control input:focus-visible,
-  .filter-control textarea:focus-visible,
   .filter-control button:focus-visible {
     outline: 2px solid var(--lp-color-brand-default, #06c);
     outline-offset: 1px;

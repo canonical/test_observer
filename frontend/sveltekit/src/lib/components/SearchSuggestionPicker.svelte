@@ -2,7 +2,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <script lang="ts">
   import { SvelteURLSearchParams } from "svelte/reactivity";
-  import { Button, TextInput } from "@canonical/svelte-ds-app-launchpad";
+  import {
+    Button,
+    Textarea,
+    TextInput,
+  } from "@canonical/svelte-ds-app-launchpad";
   import { silentApi } from "$lib/api/client";
 
   type LookupField =
@@ -41,25 +45,29 @@
       : suggestions,
   );
   const isId = $derived(field === "issues" || field === "reviewer_ids");
+  const idLines = $derived(
+    query
+      .split(/\r?\n/)
+      .map((part) => part.trim())
+      .filter(Boolean),
+  );
+  const lookupQuery = $derived(isId && idLines.length > 1 ? "" : query.trim());
+  function isValidId(value: string) {
+    return (
+      /^[1-9]\d*$/.test(value) &&
+      Number.isSafeInteger(Number(value)) &&
+      Number(value) <= 2_147_483_647
+    );
+  }
   const invalidIdQuery = $derived(
-    isId &&
-      query.trim() !== "" &&
-      query.split(",").some((part) => {
-        const value = part.trim();
-        const idValue = Number(value);
-        return (
-          !/^[1-9]\d*$/.test(value) ||
-          !Number.isSafeInteger(idValue) ||
-          idValue > 2_147_483_647
-        );
-      }),
+    isId && idLines.some((value) => !isValidId(value)),
   );
   const helper = $derived(
     status === "error"
       ? "Suggestions unavailable. You can still add an exact entry."
       : status === "loading"
         ? "Loading suggestions…"
-        : status === "ready" && query.trim().length >= 2 && options.length === 0
+        : status === "ready" && lookupQuery.length >= 2 && options.length === 0
           ? selection
             ? "No unselected matches."
             : "No suggestions found; exact entry is still available."
@@ -69,7 +77,7 @@
   );
 
   $effect(() => {
-    const text = query.trim();
+    const text = lookupQuery;
     const familyValues = [...new Set(families)].sort();
     void retry;
     const current = ++generation;
@@ -174,20 +182,17 @@
 
   function selectExact(value: string) {
     if (isId) {
-      if (
-        !/^[1-9]\d*$/.test(value) ||
-        !Number.isSafeInteger(Number(value)) ||
-        Number(value) > 2_147_483_647
-      )
-        return;
+      if (!isValidId(value)) return;
     } else if (value.trim() === "") return;
     onselect([value]);
     query = "";
-    if (selection) lookupInput()?.focus();
+    if (selection || isId) lookupInput()?.focus();
   }
 
   function lookupInput() {
-    return picker.querySelector<HTMLInputElement>('input[type="search"]');
+    return picker.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      'input[type="search"], textarea',
+    );
   }
 
   function clearInput() {
@@ -212,18 +217,9 @@
   function addExact() {
     if (!query.trim()) return;
     if (isId) {
-      const ids = query.split(",").map((value) => value.trim());
-      if (
-        ids.some(
-          (value) =>
-            !/^[1-9]\d*$/.test(value) ||
-            !Number.isSafeInteger(Number(value)) ||
-            Number(value) > 2_147_483_647,
-        )
-      )
-        return;
-      onselect([...new Set(ids)]);
-      query = "";
+      if (invalidIdQuery) return;
+      onselect([...new Set(idLines)]);
+      clearInput();
       return;
     }
     selectExact(query);
@@ -238,19 +234,31 @@
         ? "issues"
         : field.replaceAll("_", " ")}</label
   >
-  <TextInput
-    {id}
-    density="dense"
-    name={selection ? field : undefined}
-    type="search"
-    autocomplete="off"
-    aria-describedby={selection ? `${id}-hint` : undefined}
-    bind:value={query}
-    onkeydown={(event) => {
-      if (event.key === "Enter") event.preventDefault();
-      else navigateSuggestions(event);
-    }}
-  />
+  {#if isId}
+    <Textarea
+      {id}
+      rows={[1, 8]}
+      aria-describedby={`${id}-hint`}
+      bind:value={query}
+    />
+    <p id={`${id}-hint`} class="hint">
+      Search by name, or enter one ID per line.
+    </p>
+  {:else}
+    <TextInput
+      {id}
+      density="dense"
+      name={selection ? field : undefined}
+      type="search"
+      autocomplete="off"
+      aria-describedby={selection ? `${id}-hint` : undefined}
+      bind:value={query}
+      onkeydown={(event) => {
+        if (event.key === "Enter") event.preventDefault();
+        else navigateSuggestions(event);
+      }}
+    />
+  {/if}
   {#if selection}
     <p id={`${id}-hint`} class="hint">
       Type at least 2 characters for suggestions.
@@ -287,9 +295,9 @@
       type="button"
       density="dense"
       onclick={addExact}
-      disabled={!query.trim()}
+      disabled={!query.trim() || invalidIdQuery}
     >
-      {isId ? "Add exact ID" : "Add exact value (if not shown)"}
+      {isId ? "Add exact IDs" : "Add exact value (if not shown)"}
     </Button>
     {#if selection && query}
       <Button type="button" density="dense" onclick={clearInput}
@@ -324,9 +332,7 @@
     {/if}
   {/if}
   {#if invalidIdQuery}
-    <p class="hint" role="alert">
-      Use positive supported integer IDs; comma-separated IDs are allowed.
-    </p>
+    <p class="hint" role="alert">Enter positive integer IDs, one per line.</p>
   {/if}
 </div>
 
@@ -343,6 +349,10 @@
   }
   .suggestion-picker :global(.text-input) {
     width: min(100%, 17.5rem);
+  }
+  .suggestion-picker :global(.textarea) {
+    width: 100%;
+    resize: vertical;
   }
   .lookup-actions {
     display: flex;
