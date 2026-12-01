@@ -183,11 +183,7 @@
 
       <div class="content-area">
         {#if sidebarOpen}
-          <ArtefactPageSidebar
-            artefact={store.artefact}
-            {store}
-            familyName={family.name}
-          />
+          <ArtefactPageSidebar artefact={store.artefact} {store} />
         {/if}
 
         <div class="main-content">

@@ -73,6 +73,10 @@
       allEnvironmentReviewsCount={artefact.all_environment_reviews_count}
       completedEnvironmentReviewsCount={artefact.completed_environment_reviews_count}
     />
+    <a
+      class="changelog-link"
+      href={resolve(`${family.name}/${artefact.id}/changelog`)}>Changelog</a
+    >
     {#if dueDate}
       <span class="due-date">Due {dueDate}</span>
     {/if}
@@ -121,6 +125,10 @@
     font-size: 1.75rem;
     font-weight: 400;
     color: var(--lp-color-text-default);
+  }
+
+  .changelog-link {
+    font-size: 0.875rem;
   }
 
   .due-date {

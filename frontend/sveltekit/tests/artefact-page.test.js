@@ -399,6 +399,11 @@ void test("sidebar toggle names its action in both states", async () => {
     assert.equal(toggle.getAttribute("aria-label"), "Hide sidebar");
     assert.equal(toggle.getAttribute("aria-pressed"), "true");
     assert.ok(target.querySelector(".sidebar"));
+    const changelogLink = target.querySelector(
+      ".artefact-header .header-top a.changelog-link",
+    );
+    assert.equal(changelogLink?.getAttribute("href"), "snaps/1/changelog");
+    assert.equal(target.querySelector(".sidebar a[href$='/changelog']"), null);
     toggle.dispatchEvent(
       new browserWindow.MouseEvent("click", { bubbles: true }),
     );

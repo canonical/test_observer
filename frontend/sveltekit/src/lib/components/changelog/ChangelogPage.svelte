@@ -79,7 +79,7 @@
 </script>
 
 <section>
-  <a href={back}>← Back to artefact</a>
+  <a class="back-link" href={back}>← Back to artefact</a>
   <h1>
     {reviewId === undefined
       ? "Artefact changelog"
@@ -102,3 +102,10 @@
     <ChangelogTable {history} url={page.url.href} />
   {/if}
 </section>
+
+<style>
+  .back-link {
+    display: inline-block;
+    margin-bottom: 16px;
+  }
+</style>
