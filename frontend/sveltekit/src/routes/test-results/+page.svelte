@@ -34,8 +34,6 @@
   import {
     SvGrid,
     renderComponent,
-    attachAutoSavedView,
-    createNamedViews,
     type GridColumns,
     type SvGridApi,
   } from "@svgrid/grid";
@@ -52,11 +50,8 @@
   import SearchResultDetails from "$lib/components/search/SearchResultDetails.svelte";
   import AppliedSearchFilterChips from "$lib/components/search/AppliedSearchFilterChips.svelte";
   import { createTrackColumnWidthActions } from "$lib/components/dashboard/trackColumnWidthActions";
-  import {
-    AUTOSAVE_SLOT,
-    createUserResizeViewHost,
-    searchGridViewStorage,
-  } from "$lib/gridViewUrl";
+  import { createUserResizeViewHost } from "$lib/gridViewUrl";
+  import { gridColumnPreferences } from "$lib/gridColumnPreferences";
   import type {
     TestResultSearchPageResponse,
     TestResultSearchPageRow,
@@ -140,9 +135,8 @@
   const searchBasePath = resolve("").replace(/\/$/, "");
 
   let gridApi: SvGridApi<never, TestResultGridRow> | null = null;
-  let hiddenColumns: string[] | undefined;
-  let detachAutosave: (() => void) | null = null;
-  let saveCurrentView: (() => void) | null = null;
+  const columnPreferences = gridColumnPreferences("search");
+  let columnTracking: ReturnType<typeof columnPreferences.track> | null = null;
   let resizeWidthPersistence: ReturnType<
     typeof createUserResizeViewHost
   > | null = null;
@@ -157,12 +151,8 @@
   });
 
   function clearGridPersistence() {
-    // Keep an in-memory fallback for grid remounts if storage is blocked.
-    if (gridApi) hiddenColumns = gridApi.getState().hiddenColumns;
-    saveCurrentView?.();
-    saveCurrentView = null;
-    detachAutosave?.();
-    detachAutosave = null;
+    columnTracking?.stop();
+    columnTracking = null;
     resizeWidthPersistence = null;
     gridApi = null;
   }
@@ -174,39 +164,13 @@
   function handleApiReady(ready: SvGridApi<never, TestResultGridRow>) {
     clearGridPersistence();
     gridApi = ready;
-    if (hiddenColumns) {
-      // setState merges declared-hidden columns back in, even if the user
-      // explicitly showed them. Restore both shown and hidden columns.
-      const hidden = new Set(hiddenColumns);
-      for (const { id } of ready.getColumns()) {
-        ready.setColumnVisible(id, !hidden.has(id));
-      }
-    }
-
     // Keep fitColumns' effective widths out of autosaved state; only the
     // explicit widths reported by user resize actions belong in this view.
     resizeWidthPersistence = createUserResizeViewHost(ready);
     const widthHost = resizeWidthPersistence.host;
-    const viewHost: typeof widthHost = {
-      getState: widthHost.getState,
-      setState({ hiddenColumns: storedHiddenColumns, ...state }) {
-        widthHost.setState(state);
-        if (storedHiddenColumns) {
-          const hidden = new Set(storedHiddenColumns);
-          for (const { id } of ready.getColumns()) {
-            ready.setColumnVisible(id, !hidden.has(id));
-          }
-        }
-      },
-    };
-    const views = createNamedViews(viewHost, {
-      storage: searchGridViewStorage(),
-    });
-    views.load(AUTOSAVE_SLOT);
-    saveCurrentView = () => views.save(AUTOSAVE_SLOT);
-    detachAutosave = attachAutoSavedView(viewHost, views, {
-      skipRestore: true,
-    });
+    const defaults = Object.keys(optionalColumns);
+    columnPreferences.restore(ready, widthHost, defaults);
+    columnTracking = columnPreferences.track(ready, widthHost, defaults);
   }
 
   function toGridRows(results: TestResultSearchPageRow[]): TestResultGridRow[] {
@@ -1396,7 +1360,7 @@
 
 <svelte:head><title>Search | Test Observer</title></svelte:head>
 
-<svelte:window onpagehide={() => saveCurrentView?.()} />
+<svelte:window onpagehide={() => columnTracking?.flush()} />
 
 <div class="search-loading-status" role="status" aria-live="polite">
   {isLoading ? "Loading test results…" : ""}
