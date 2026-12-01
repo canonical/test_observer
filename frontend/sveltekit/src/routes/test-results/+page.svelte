@@ -1271,6 +1271,10 @@
 
 <svelte:head><title>Search | Test Observer</title></svelte:head>
 
+<div class="search-loading-status" role="status" aria-live="polite">
+  {isLoading ? "Loading test results…" : ""}
+</div>
+
 <section
   class="results-page"
   class:filters-open={filterDrawerOpen}
@@ -1620,7 +1624,9 @@
 
   {#if unapplied}
     <p class="draft-notice" role="status">
-      Changes not applied. Search to update results.
+      {rows.length > 0
+        ? "Results for previous query. Search to apply your changes."
+        : "Changes not applied. Search to update results."}
     </p>
   {/if}
   {#if draftProblems.length > 0 && !filterDrawerOpen}
@@ -1664,11 +1670,7 @@
     </div>
   {:else}
     <div class="grid-region" aria-busy={isLoading}>
-      {#if isLoading}
-        <p class="state-message" role="status" aria-live="polite">
-          Loading test results…
-        </p>
-      {:else if isFailed}
+      {#if isFailed}
         <div class="state-message error-message" role="alert">
           {#if resultsFailure === "login-required"}
             <p>You need to be logged in to search test results.</p>
@@ -1700,44 +1702,47 @@
             >
           {/if}
         </div>
+      {:else if isLoading || rows.length > 0}
+        <div
+          class="grid-wrapper"
+          role="region"
+          aria-label="Search results table"
+          inert={isLoading}
+          use:trackColumnWidthActions
+          use:cleanupGridPersistence
+        >
+          <SvGrid
+            data={rows}
+            {columns}
+            loading={isLoading}
+            loadingOverlay
+            containerHeight="100%"
+            fitColumns
+            getRowId={(row) => String(row.id)}
+            sortable={false}
+            filterable={false}
+            filterMode="none"
+            showGlobalFilter={false}
+            showColumnFilters={false}
+            showFilterRow={false}
+            showPagination={false}
+            pageable={false}
+            selectionMode="none"
+            showRowSelection={false}
+            contextMenu={false}
+            virtualization
+            columnVirtualization={false}
+            columnResize
+            onColumnResize={handleColumnResize}
+            onApiReady={handleApiReady}
+            enableRowHover
+            rowResize={false}
+          />
+        </div>
       {:else if currentResponse}
-        {#if rows.length === 0}
-          <p class="state-message" role="status">No test results found.</p>
-        {:else}
-          <div
-            class="grid-wrapper"
-            role="region"
-            aria-label="Search results table"
-            use:trackColumnWidthActions
-            use:cleanupGridPersistence
-          >
-            <SvGrid
-              data={rows}
-              {columns}
-              containerHeight="100%"
-              fitColumns
-              getRowId={(row) => String(row.id)}
-              sortable={false}
-              filterable={false}
-              filterMode="none"
-              showGlobalFilter={false}
-              showColumnFilters={false}
-              showFilterRow={false}
-              showPagination={false}
-              pageable={false}
-              selectionMode="none"
-              showRowSelection={false}
-              contextMenu={false}
-              virtualization
-              columnVirtualization={false}
-              columnResize
-              onColumnResize={handleColumnResize}
-              onApiReady={handleApiReady}
-              enableRowHover
-              rowResize={false}
-            />
-          </div>
-        {/if}
+        <p class="state-message" role="status">
+          No test results match the applied filters.
+        </p>
       {/if}
     </div>
 
@@ -1745,6 +1750,8 @@
       <nav class="pager" aria-label="Test result pages">
         <span class="range" role="status" aria-live="polite">
           {searchPageRangeLabel(range)}
+          {#if rows.length > 0}
+            · Ordered newest first{/if}
         </span>
         <div class="pager-controls">
           <button
@@ -1841,6 +1848,15 @@
 />
 
 <style>
+  .search-loading-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .results-page {
     display: flex;
     flex-direction: column;

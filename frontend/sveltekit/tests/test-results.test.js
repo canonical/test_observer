@@ -445,7 +445,7 @@ void test("loads the first server page and preserves server row order", async ()
   assert.equal(target.querySelector(".pager")?.closest(".grid-wrapper"), null);
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 1–2 of 2 results",
+    "Showing 1–2 of 2 results · Ordered newest first",
   );
   assert.equal(
     target.querySelector('[aria-current="page"]')?.textContent.trim(),
@@ -730,7 +730,7 @@ void test("requests an applied page URL with only server paging parameters", asy
   assertRequest(harness.requests[0], { pageSize: 25, offset: 50 });
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 51–57 of 57 results",
+    "Showing 51–57 of 57 results · Ordered newest first",
   );
   assert.equal(
     target.querySelector('[aria-current="page"]')?.textContent.trim(),
@@ -798,7 +798,7 @@ void test("page navigation pushes history; size changes reset page one", async (
   assertRequest(harness.requests[1], { pageSize: 25, offset: 25 });
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 26–50 of 56 results",
+    "Showing 26–50 of 56 results · Ordered newest first",
   );
 
   harness.searchHistoryBack();
@@ -838,7 +838,7 @@ void test("page navigation pushes history; size changes reset page one", async (
   );
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 1–56 of 56 results",
+    "Showing 1–56 of 56 results · Ordered newest first",
   );
   const searchUrl = target.querySelector(".results-page");
   assert.ok(searchUrl);
@@ -871,7 +871,7 @@ void test("out-of-range pages replace the URL with the last valid page and refet
   );
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 51–57 of 57 results",
+    "Showing 51–57 of 57 results · Ordered newest first",
   );
   harness.searchHistoryBack();
   await settlePromises();
@@ -896,7 +896,10 @@ void test("empty results keep the range and pager available", async () => {
   const { component, target } = mountInDocument();
   await settlePromises();
 
-  assert.match(target.textContent, /No test results found/);
+  assert.match(
+    target.textContent,
+    /No test results match the applied filters\./,
+  );
   assert.equal(target.querySelector(".sv-grid-root"), null);
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
@@ -995,7 +998,7 @@ void test("loading, failure, and retry show no stale pager and retry the current
   );
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 26–26 of 26 results",
+    "Showing 26–26 of 26 results · Ordered newest first",
   );
 
   await unmountFromDocument(component, target);
@@ -1049,15 +1052,23 @@ void test("stale page responses cannot replace the active URL's rows", async () 
   const { component, target } = mountInDocument();
   await settlePromises();
 
+  const grid = target.querySelector(".sv-grid-root");
+  assert.ok(grid);
   clickButton(target, '[aria-label="Next page"]');
   await settlePromises();
   assert.equal(secondRequest, true);
   assert.match(target.textContent, /Loading test results/);
+  assert.ok(target.querySelector(".sv-grid-loading-overlay"));
+  assert.ok(target.querySelector(".sv-grid-skeleton-row"));
+  assert.ok(target.querySelector(".grid-wrapper[inert]"));
+  assert.equal(target.querySelector(".sv-grid-root"), grid);
   assert.equal(target.querySelector(".pager"), null);
   assert.equal(target.querySelector("tbody tr"), null);
 
   harness.searchHistoryBack();
   await settlePromises();
+  assert.equal(target.querySelector(".sv-grid-loading-overlay"), null);
+  assert.equal(target.querySelector(".grid-wrapper[inert]"), null);
   assert.match(
     target.querySelector("tbody tr")?.textContent ?? "",
     /active-page-0/,
@@ -1307,7 +1318,10 @@ void test("filter drawer keeps results visible and requires explicit Search to a
     new URL(harness.currentSearchUrl()).searchParams.has("artefacts"),
     false,
   );
-  assert.match(target.textContent, /Changes not applied/);
+  assert.match(
+    target.textContent,
+    /Results for previous query\. Search to apply your changes\./,
+  );
 
   assert.ok(browserWindow);
   dialog.dispatchEvent(
@@ -1871,7 +1885,10 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
   clickButton(target, '[aria-label="Remove selected old"]');
   await addExactArtefact(target, "new");
   assert.equal(harness.requests.length, 1, "editing drafts must not fetch");
-  assert.match(target.textContent, /Changes not applied/);
+  assert.match(
+    target.textContent,
+    /Results for previous query\. Search to apply your changes\./,
+  );
   assert.equal(
     new URL(harness.currentSearchUrl()).searchParams.get("artefacts"),
     "old",
