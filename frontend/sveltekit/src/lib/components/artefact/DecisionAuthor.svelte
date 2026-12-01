@@ -4,35 +4,35 @@
 -->
 <script lang="ts">
   import type { ArtefactStatus } from "$lib/types";
-  import type { ApprovalAuthorResponse } from "$lib/types/openapi";
+  import type { DecisionAuthorResponse } from "$lib/types/openapi";
 
   let {
     status,
     author,
   }: {
     status: ArtefactStatus;
-    author: ApprovalAuthorResponse | null | undefined;
+    author: DecisionAuthorResponse | null | undefined;
   } = $props();
 </script>
 
-{#if status === "APPROVED"}
-  <span class="approval-author">
+{#if status === "APPROVED" || status === "MARKED_AS_FAILED"}
+  <span class="decision-author">
     {#if author === undefined}
-      Loading approval author…
+      Loading author…
     {:else if author?.name}
-      Approved by {author.name}{author.kind === "application"
+      by {author.name}{author.kind === "application"
         ? " (application)"
         : author.kind === "automation"
           ? " (automation)"
           : ""}
     {:else}
-      Approval author unavailable
+      Author unavailable
     {/if}
   </span>
 {/if}
 
 <style>
-  .approval-author {
+  .decision-author {
     font-size: 0.875rem;
     color: var(--lp-color-text-muted);
   }

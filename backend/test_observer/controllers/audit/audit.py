@@ -28,12 +28,12 @@ from test_observer.data_access.models_enums import ArtefactStatus
 from test_observer.data_access.setup import get_db
 
 from .models import (
-    ApprovalAuthorResponse,
     ArtefactAuditHistoryResponse,
     AuditAuthorResponse,
     AuditDetailResponse,
     AuditHistoryResponse,
     AuditListItemResponse,
+    DecisionAuthorResponse,
 )
 
 router = APIRouter(tags=["audit"])
@@ -132,12 +132,15 @@ def list_artefact_audit(
     audit_table, _ = _AUDIT_TABLES["artefacts"]
     history = _list_history(db, audit_table, artefact_id, limit, offset)
     return ArtefactAuditHistoryResponse(
-        **history.model_dump(), approval_author=_get_artefact_approval_author(db, artefact_id)
+        **history.model_dump(), decision_author=_get_artefact_decision_author(db, artefact_id)
     )
 
 
-def _get_artefact_approval_author(db: Session, artefact_id: int) -> ApprovalAuthorResponse:
-    """Return the author of the current approval, or null fields when not recorded."""
+def _get_artefact_decision_author(db: Session, artefact_id: int) -> DecisionAuthorResponse:
+    """Return who moved the artefact into its current approved or rejected status.
+
+    Fields are null when the artefact is undecided or the transition was not recorded.
+    """
     audit_table, _ = _AUDIT_TABLES["artefacts"]
     # Audit IDs reflect write order even when transaction timestamps are tied or
     # transactions start in a different order. Ignore deletes when finding transitions.
@@ -166,9 +169,9 @@ def _get_artefact_approval_author(db: Session, artefact_id: int) -> ApprovalAuth
         .outerjoin(User, User.id == ChangeAuthor.user_id)
         .outerjoin(Application, Application.id == ChangeAuthor.application_id)
         .where(
-            Artefact.status == ArtefactStatus.APPROVED,
-            history.c.status == ArtefactStatus.APPROVED,
-            (history.c.previous_status.is_not(None) & (history.c.previous_status != ArtefactStatus.APPROVED))
+            Artefact.status.in_([ArtefactStatus.APPROVED, ArtefactStatus.MARKED_AS_FAILED]),
+            history.c.status == Artefact.status,
+            (history.c.previous_status.is_not(None) & (history.c.previous_status != history.c.status))
             | (history.c.previous_status.is_(None) & (history.c.audit_operation == "I")),
         )
         .order_by(history.c.audit_pk.desc())
@@ -176,12 +179,12 @@ def _get_artefact_approval_author(db: Session, artefact_id: int) -> ApprovalAuth
     ).one_or_none()
     if row:
         if row.user_id is not None:
-            return ApprovalAuthorResponse(kind="user", name=row[3])
+            return DecisionAuthorResponse(kind="user", name=row[3])
         if row.application_id is not None:
-            return ApprovalAuthorResponse(kind="application", name=row[4])
+            return DecisionAuthorResponse(kind="application", name=row[4])
         if row.automation_name is not None:
-            return ApprovalAuthorResponse(kind="automation", name=row.automation_name)
-    return ApprovalAuthorResponse(kind=None, name=None)
+            return DecisionAuthorResponse(kind="automation", name=row.automation_name)
+    return DecisionAuthorResponse(kind=None, name=None)
 
 
 @router.get(

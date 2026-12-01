@@ -25,7 +25,7 @@ class AuditAuthorResponse(BaseModel):
     automation_name: str | None
 
 
-class ApprovalAuthorResponse(BaseModel):
+class DecisionAuthorResponse(BaseModel):
     kind: Literal["user", "application", "automation"] | None
     name: str | None
 
@@ -44,7 +44,7 @@ class AuditHistoryResponse(BaseModel):
 
 
 class ArtefactAuditHistoryResponse(AuditHistoryResponse):
-    approval_author: ApprovalAuthorResponse
+    decision_author: DecisionAuthorResponse
 
 
 class AuditDetailResponse(BaseModel):

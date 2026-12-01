@@ -6525,43 +6525,6 @@
         ],
         "title": "ApplicationResponse"
       },
-      "ApprovalAuthorResponse": {
-        "properties": {
-          "kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "user",
-                  "application",
-                  "automation"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Kind"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          }
-        },
-        "type": "object",
-        "required": [
-          "kind",
-          "name"
-        ],
-        "title": "ApprovalAuthorResponse"
-      },
       "ArtefactAuditHistoryResponse": {
         "properties": {
           "entries": {
@@ -6583,8 +6546,8 @@
             "type": "integer",
             "title": "Offset"
           },
-          "approval_author": {
-            "$ref": "#/components/schemas/ApprovalAuthorResponse"
+          "decision_author": {
+            "$ref": "#/components/schemas/DecisionAuthorResponse"
           }
         },
         "type": "object",
@@ -6593,7 +6556,7 @@
           "count",
           "limit",
           "offset",
-          "approval_author"
+          "decision_author"
         ],
         "title": "ArtefactAuditHistoryResponse"
       },
@@ -8012,6 +7975,43 @@
           "skip"
         ],
         "title": "C3TestResultStatus"
+      },
+      "DecisionAuthorResponse": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "application",
+                  "automation"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "DecisionAuthorResponse"
       },
       "DeleteReruns": {
         "properties": {

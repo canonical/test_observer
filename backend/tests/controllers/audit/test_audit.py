@@ -63,7 +63,7 @@ def _permission_for_source(source: Artefact | ArtefactBuildEnvironmentReview) ->
     return Permission.view_environment_review
 
 
-def test_approval_author_tracks_status_transitions_not_later_edits(test_client: TestClient, generator: DataGenerator):
+def test_decision_author_tracks_status_transitions_not_later_edits(test_client: TestClient, generator: DataGenerator):
     artefact = generator.gen_artefact()
     alice = generator.gen_user(name="Alice", email="alice@example.com")
     bob = generator.gen_user(name="Bob", email="bob@example.com")
@@ -71,7 +71,7 @@ def test_approval_author_tracks_status_transitions_not_later_edits(test_client: 
 
     assert test_client.get(endpoint).status_code == 403
     with override_permissions(Permission.view_artefact):
-        assert test_client.get(endpoint).json()["approval_author"] == {"kind": None, "name": None}
+        assert test_client.get(endpoint).json()["decision_author"] == {"kind": None, "name": None}
 
         set_audit_context(generator.db_session, user_id=alice.id)
         artefact.status = ArtefactStatus.APPROVED
@@ -79,33 +79,42 @@ def test_approval_author_tracks_status_transitions_not_later_edits(test_client: 
         set_audit_context(generator.db_session, user_id=bob.id)
         artefact.comment = "unrelated edit"
         generator.db_session.flush()
-        assert test_client.get(endpoint).json()["approval_author"] == {"kind": "user", "name": "Alice"}
+        assert test_client.get(endpoint).json()["decision_author"] == {"kind": "user", "name": "Alice"}
         for offset in (0, 1, 2, 100):
             page = test_client.get(endpoint, params={"limit": 1, "offset": offset}).json()
-            assert page["approval_author"] == {"kind": "user", "name": "Alice"}
+            assert page["decision_author"] == {"kind": "user", "name": "Alice"}
+
+        artefact.status = ArtefactStatus.MARKED_AS_FAILED
+        generator.db_session.flush()
+        assert test_client.get(endpoint).json()["decision_author"] == {"kind": "user", "name": "Bob"}
 
         artefact.status = ArtefactStatus.UNDECIDED
         generator.db_session.flush()
-        assert test_client.get(endpoint).json()["approval_author"] == {"kind": None, "name": None}
+        assert test_client.get(endpoint).json()["decision_author"] == {"kind": None, "name": None}
+        set_audit_context(generator.db_session, user_id=alice.id)
+        artefact.status = ArtefactStatus.MARKED_AS_FAILED
+        generator.db_session.flush()
+        assert test_client.get(endpoint).json()["decision_author"] == {"kind": "user", "name": "Alice"}
+        set_audit_context(generator.db_session, user_id=bob.id)
         artefact.status = ArtefactStatus.APPROVED
         generator.db_session.flush()
-        assert test_client.get(endpoint).json()["approval_author"] == {"kind": "user", "name": "Bob"}
+        assert test_client.get(endpoint).json()["decision_author"] == {"kind": "user", "name": "Bob"}
 
 
-def test_approval_author_handles_missing_history_and_automation(test_client: TestClient, generator: DataGenerator):
+def test_decision_author_handles_missing_history_and_automation(test_client: TestClient, generator: DataGenerator):
     artefact = generator.gen_artefact(status=ArtefactStatus.APPROVED)
     endpoint = f"/v1/audit/artefacts/{artefact.id}"
     with override_permissions(Permission.view_artefact):
-        assert test_client.get(endpoint).json()["approval_author"] == {"kind": "automation", "name": "tests"}
+        assert test_client.get(endpoint).json()["decision_author"] == {"kind": "automation", "name": "tests"}
 
         audit_table = Base.metadata.tables["artefact_audit"]
         generator.db_session.execute(delete(audit_table).where(audit_table.c.id == artefact.id))
         artefact.comment = "first audited change to a previously approved artefact"
         generator.db_session.flush()
-        assert test_client.get(endpoint).json()["approval_author"] == {"kind": None, "name": None}
+        assert test_client.get(endpoint).json()["decision_author"] == {"kind": None, "name": None}
 
 
-def test_approval_author_identifies_application(test_client: TestClient, generator: DataGenerator):
+def test_decision_author_identifies_application(test_client: TestClient, generator: DataGenerator):
     artefact = generator.gen_artefact()
     application = generator.gen_application(name="Release bot")
     set_audit_context(generator.db_session, application_id=application.id)
@@ -114,16 +123,16 @@ def test_approval_author_identifies_application(test_client: TestClient, generat
 
     with override_permissions(Permission.view_artefact):
         response = test_client.get(f"/v1/audit/artefacts/{artefact.id}")
-    assert response.json()["approval_author"] == {"kind": "application", "name": "Release bot"}
+    assert response.json()["decision_author"] == {"kind": "application", "name": "Release bot"}
 
 
-def test_environment_review_history_does_not_lookup_approval(test_client: TestClient, generator: DataGenerator):
+def test_environment_review_history_does_not_lookup_decision_author(test_client: TestClient, generator: DataGenerator):
     artefact = generator.gen_artefact()
     build = generator.gen_artefact_build(artefact)
     review = generator.gen_artefact_build_environment_review(build, generator.gen_environment())
     with (
         override_permissions(Permission.view_environment_review),
-        patch("test_observer.controllers.audit.audit._get_artefact_approval_author") as lookup,
+        patch("test_observer.controllers.audit.audit._get_artefact_decision_author") as lookup,
     ):
         response = test_client.get(f"/v1/audit/environment-reviews/{review.id}")
     assert response.status_code == 200
@@ -155,7 +164,7 @@ def test_list_audit_history(
     assert payload["offset"] == 0
     expected_keys = {"entries", "count", "limit", "offset"}
     if isinstance(source, Artefact):
-        expected_keys.add("approval_author")
+        expected_keys.add("decision_author")
     assert set(payload) == expected_keys
     assert all(set(entry) == {"id", "created_at", "author"} for entry in entries)
     assert all(
@@ -181,7 +190,7 @@ def test_list_audit_history_paginates_and_returns_total_count(
         page = test_client.get(endpoint, params={"limit": 1, "offset": 1}).json()
         past_end = test_client.get(endpoint, params={"limit": 1, "offset": 2}).json()
 
-    extra = {"approval_author": complete["approval_author"]} if isinstance(source, Artefact) else {}
+    extra = {"decision_author": complete["decision_author"]} if isinstance(source, Artefact) else {}
     assert page == {
         "entries": complete["entries"][1:2],
         "count": complete["count"],
@@ -299,7 +308,7 @@ def test_list_audit_history_is_empty_when_no_audit_exists(
         response = test_client.get(missing_endpoint)
 
     assert response.status_code == 200
-    extra = {"approval_author": {"kind": None, "name": None}} if isinstance(source, Artefact) else {}
+    extra = {"decision_author": {"kind": None, "name": None}} if isinstance(source, Artefact) else {}
     assert response.json() == {"entries": [], "count": 0, "limit": 50, "offset": 0, **extra}
 
 

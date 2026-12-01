@@ -158,7 +158,7 @@ export interface ReviewerResponse {
   launchpad_handle?: string | null;
 }
 
-export interface ApprovalAuthorResponse {
+export interface DecisionAuthorResponse {
   kind: "user" | "application" | "automation" | null;
   name: string | null;
 }
@@ -179,7 +179,7 @@ export interface AuditHistoryResponse {
 }
 
 export interface ArtefactAuditHistoryResponse extends AuditHistoryResponse {
-  approval_author: ApprovalAuthorResponse;
+  decision_author: DecisionAuthorResponse;
 }
 
 export interface ArtefactBuildMinimalResponse {
