@@ -1108,6 +1108,9 @@ def test_search_page_openapi_documents_lazy_details_endpoint(test_client: TestCl
     openapi = response.json()
     path = f"{SEARCH_PAGE_ENDPOINT}/{{test_result_id}}"
     operation = openapi["paths"][path]["get"]
+    assert operation["summary"] == "Load SvelteKit Search-page result details"
+    assert "Search-page-specific" in operation["description"]
+    assert "GET /v1/test-results" in operation["description"]
     path_parameter = next(parameter for parameter in operation["parameters"] if parameter["in"] == "path")
     assert path_parameter["name"] == "test_result_id"
     assert path_parameter["schema"]["exclusiveMinimum"] == 0
@@ -1115,6 +1118,16 @@ def test_search_page_openapi_documents_lazy_details_endpoint(test_client: TestCl
         operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"]
         == "#/components/schemas/SearchPageDetailsResponse"
     )
+
+
+def test_search_page_openapi_marks_table_endpoint_as_search_ui_specific(test_client: TestClient):
+    response = test_client.get("/openapi.json")
+    assert response.status_code == 200
+    operation = response.json()["paths"][SEARCH_PAGE_ENDPOINT]["get"]
+    assert operation["summary"] == "List SvelteKit Search-page test results"
+    assert "Search-page-specific" in operation["description"]
+    assert "not a general-purpose test-result search API" in operation["description"]
+    assert "GET /v1/test-results" in operation["description"]
 
 
 def test_search_page_openapi_documents_compact_row_summaries(test_client: TestClient):

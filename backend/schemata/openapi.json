@@ -4223,8 +4223,8 @@
         "tags": [
           "test-results"
         ],
-        "summary": "Get Test Results Search Page",
-        "description": "Return a bounded, server-filtered page of compact results, newest first.\n\nRepeated list values are exact-match ORs; distinct filters are ANDed. An explicit empty\n``artefact_stages=`` matches an empty stage. Issue and reviewer filters accept positive IDs\nor a sole ``any``/``none`` sentinel. Execution metadata uses repeated Base64 UTF-8\n``category:value`` pairs, ORed within each category and ANDed across categories. Optional\nbooleans use canonical lowercase ``true``/``false``. ``count`` is exact and independent of\nthe requested page. It is null when ``include_count`` is false. Unsupported query keys and\ninvalid date ranges are rejected instead of being silently ignored.",
+        "summary": "List SvelteKit Search-page test results",
+        "description": "This is a Search-page-specific endpoint for the Test Observer SvelteKit Search page. It returns the bounded row projection and exact count required by that page's grid; it is not a general-purpose test-result search API. Other consumers should use `GET /v1/test-results`, the established general test-result search endpoint.\n\nRepeated list values are exact-match ORs; distinct filters are ANDed. An explicit empty `artefact_stages=` matches an empty stage. Issue and reviewer filters accept positive IDs or a sole `any`/`none` sentinel. Execution metadata uses repeated Base64 UTF-8 `category:value` pairs, ORed within each category and ANDed across categories. Optional booleans use canonical lowercase `true`/`false`. `count` is exact and independent of the requested page. It is null when `include_count` is false. Unsupported query keys and invalid date ranges are rejected instead of being silently ignored.",
         "operationId": "get_test_results_search_page_v1_test_results_search_page_get",
         "parameters": [
           {
@@ -4706,8 +4706,8 @@
         "tags": [
           "test-results"
         ],
-        "summary": "Get Search Page Result Details",
-        "description": "Load the Search Details payload on demand for one result.",
+        "summary": "Load SvelteKit Search-page result details",
+        "description": "This is a Search-page-specific companion used on demand by the Test Observer SvelteKit Search page's Details modal. It is not a general-purpose test-result resource or search endpoint. For general test-result searches, use `GET /v1/test-results`.",
         "operationId": "get_search_page_result_details_v1_test_results_search_page__test_result_id__get",
         "parameters": [
           {

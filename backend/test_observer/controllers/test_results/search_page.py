@@ -72,6 +72,21 @@ router = APIRouter(tags=["test-results"])
 
 @router.get(
     "/search-page",
+    summary="List SvelteKit Search-page test results",
+    description=(
+        "This is a Search-page-specific endpoint for the Test Observer SvelteKit Search page. It returns "
+        "the bounded row projection and exact count required by that page's grid; it is "
+        "not a general-purpose test-result search API. Other consumers should use "
+        "`GET /v1/test-results`, the established general test-result search endpoint.\n\n"
+        "Repeated list values are exact-match ORs; distinct filters are ANDed. An explicit "
+        "empty `artefact_stages=` matches an empty stage. Issue and reviewer filters accept "
+        "positive IDs or a sole `any`/`none` sentinel. Execution metadata uses repeated "
+        "Base64 UTF-8 `category:value` pairs, ORed within each category and ANDed across "
+        "categories. Optional booleans use canonical lowercase `true`/`false`. `count` is "
+        "exact and independent of the requested page. It is null when `include_count` is "
+        "false. Unsupported query keys and invalid date ranges are rejected instead of "
+        "being silently ignored."
+    ),
     response_model=TestResultSearchPage,
     dependencies=[Security(permission_checker, scopes=[Permission.view_test])],
 )
@@ -135,7 +150,7 @@ def get_test_results_search_page(
     until_date: Annotated[datetime | None, Query(description="Inclusive UTC upper bound on result created_at")] = None,
     db: Session = Depends(get_db),
 ) -> TestResultSearchPage:
-    """Return a bounded, server-filtered page of compact results, newest first.
+    """Return a bounded, server-filtered page for the SvelteKit Search UI only.
 
     Repeated list values are exact-match ORs; distinct filters are ANDed. An explicit empty
     ``artefact_stages=`` matches an empty stage. Issue and reviewer filters accept positive IDs
@@ -144,6 +159,9 @@ def get_test_results_search_page(
     booleans use canonical lowercase ``true``/``false``. ``count`` is exact and independent of
     the requested page. It is null when ``include_count`` is false. Unsupported query keys and
     invalid date ranges are rejected instead of being silently ignored.
+
+    This row projection is not a general-purpose test-result search API. Other consumers
+    should use GET /v1/test-results.
     """
     supported_keys = {
         "limit",
@@ -497,6 +515,13 @@ def get_test_results_search_page(
 
 @router.get(
     "/search-page/{test_result_id}",
+    summary="Load SvelteKit Search-page result details",
+    description=(
+        "This is a Search-page-specific companion used on demand by the Test "
+        "Observer SvelteKit Search page's Details modal. It is not a general-purpose "
+        "test-result resource or search endpoint. For general test-result searches, use "
+        "`GET /v1/test-results`."
+    ),
     response_model=SearchPageDetailsResponse,
     dependencies=[Security(permission_checker, scopes=[Permission.view_test])],
 )
@@ -504,7 +529,11 @@ def get_search_page_result_details(
     test_result_id: Annotated[int, Path(gt=0)],
     db: Session = Depends(get_db),
 ) -> SearchPageDetailsResponse:
-    """Load the Search Details payload on demand for one result."""
+    """Load Details on demand for the SvelteKit Search page only.
+
+    This is not a general-purpose test-result resource endpoint. General API consumers
+    should use GET /v1/test-results for result searches.
+    """
     execution_loader = selectinload(TestResult.test_execution).load_only(
         TestExecution.id,
         TestExecution.status,
