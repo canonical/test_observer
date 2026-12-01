@@ -103,6 +103,10 @@
     architecture: "Architecture",
   } as const;
 
+  function optionalColumn(field: keyof typeof optionalColumns) {
+    return { id: field, field, header: optionalColumns[field], visible: false };
+  }
+
   type TestResultGridRow = Record<string, unknown> & {
     id: number;
     createdAt: string;
@@ -515,6 +519,17 @@
 
   const columns: GridColumns<TestResultGridRow> = [
     {
+      id: "actions",
+      header: "Actions",
+      sortable: false,
+      filterable: false,
+      cell: ({ row }) =>
+        renderComponent(SearchGridActions, {
+          row: row.original,
+          ondetails: showDetails,
+        }),
+    },
+    {
       id: "created",
       header: "Created",
       field: "createdAt",
@@ -529,11 +544,14 @@
               .replace(/\.\d{3}Z$/, "");
       },
     },
+    optionalColumn("family"),
     {
       id: "artefact",
       header: "Artefact",
       field: "artefact",
     },
+    optionalColumn("stage"),
+    optionalColumn("archived"),
     {
       id: "testCase",
       header: "Test Case",
@@ -549,6 +567,9 @@
       header: "Test Execution ID",
       field: "execution",
     },
+    optionalColumn("executionStatus"),
+    optionalColumn("rerunRequested"),
+    optionalColumn("latestExecution"),
     {
       id: "status",
       header: "Status",
@@ -569,28 +590,17 @@
       header: "Environment / Build Architecture",
       field: "environmentBuildArchitecture",
     },
+    optionalColumn("architecture"),
+    optionalColumn("environment"),
     {
       id: "testPlan",
       header: "Test Plan",
       field: "testPlan",
     },
-    {
-      id: "actions",
-      header: "Actions",
-      sortable: false,
-      filterable: false,
-      cell: ({ row }) =>
-        renderComponent(SearchGridActions, {
-          row: row.original,
-          ondetails: showDetails,
-        }),
-    },
-    ...Object.entries(optionalColumns).map(([field, header]) => ({
-      id: field,
-      field,
-      header,
-      visible: false,
-    })),
+    optionalColumn("templateId"),
+    optionalColumn("issues"),
+    optionalColumn("reviewers"),
+    optionalColumn("executionMetadata"),
   ];
 
   $effect.pre(() => {

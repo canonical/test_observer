@@ -419,6 +419,7 @@ void test("loads the first server page and preserves server row order", async ()
     cell.textContent.trim(),
   );
   assert.deepEqual(headers, [
+    "Actions",
     "Created",
     "Artefact",
     "Test Case",
@@ -429,7 +430,6 @@ void test("loads the first server page and preserves server row order", async ()
     "Version",
     "Environment / Build Architecture",
     "Test Plan",
-    "Actions",
   ]);
   assert.equal(
     target.querySelectorAll(".sv-grid-resize-handle[role=separator]").length,
