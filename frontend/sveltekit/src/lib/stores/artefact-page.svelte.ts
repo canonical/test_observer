@@ -7,6 +7,8 @@ import { userStore } from "$lib/stores/user.svelte";
 import type { Artefact, ArtefactStatus } from "$lib/types";
 import type {
   ArtefactBuildResponse,
+  DecisionAuthorResponse,
+  ArtefactAuditHistoryResponse,
   ArtefactBuildEnvironmentReviewResponse,
   ArtefactBuildEnvironmentReviewDecision,
   ArtefactVersionResponse,
@@ -22,8 +24,13 @@ import type {
   ArtefactEnvironment,
 } from "$lib/types/artefact-page";
 
+function isDecidedStatus(status: ArtefactStatus): boolean {
+  return status === "APPROVED" || status === "MARKED_AS_FAILED";
+}
+
 export class ArtefactPageStore {
   artefact = $state<Artefact | null>(null);
+  decisionAuthor = $state<DecisionAuthorResponse | null | undefined>(undefined);
   builds = $state<ArtefactBuildResponse[]>([]);
   reviews = $state<ArtefactBuildEnvironmentReviewResponse[]>([]);
   reviewsAvailable = $state(true);
@@ -60,6 +67,7 @@ export class ArtefactPageStore {
 
   // Monotonic counter guarding against a stale init() overwriting newer data.
   private _initGeneration = 0;
+  private _decisionAuthorGeneration = 0;
   // Identity of the resource requested by the current init(), including while
   // that request is still loading.
   private _activeArtefactId: number | null = null;
@@ -172,6 +180,8 @@ export class ArtefactPageStore {
     this.loading = true;
     this.accessError = null;
     this.artefact = null;
+    this.decisionAuthor = undefined;
+    this._decisionAuthorGeneration++;
     this.builds = [];
     this.reviews = [];
     this.reviewsAvailable = true;
@@ -194,6 +204,9 @@ export class ArtefactPageStore {
         return;
       }
       this.artefact = artefact;
+      if (artefact && isDecidedStatus(artefact.status)) {
+        void this.loadDecisionAuthor(artefactId);
+      }
 
       const [builds, reviews, versions, envIssues, testIssues] =
         await Promise.all([
@@ -268,6 +281,21 @@ export class ArtefactPageStore {
     }
   }
 
+  private async loadDecisionAuthor(artefactId: number) {
+    const generation = ++this._decisionAuthorGeneration;
+    this.decisionAuthor = undefined;
+    try {
+      const history = await silentApi<ArtefactAuditHistoryResponse>(
+        `/audit/artefacts/${artefactId}?limit=1`,
+      );
+      if (generation === this._decisionAuthorGeneration)
+        this.decisionAuthor = history?.decision_author ?? null;
+    } catch {
+      if (generation === this._decisionAuthorGeneration)
+        this.decisionAuthor = null;
+    }
+  }
+
   getTestResults(executionId: number): TestResult[] | "loading" | undefined {
     return this._testResults[executionId];
   }
@@ -323,6 +351,11 @@ export class ArtefactPageStore {
     });
     if (updated && this.isCurrentMutation(`artefact:${artefactId}`, mutation)) {
       this.artefact = updated;
+      this._decisionAuthorGeneration++;
+      this.decisionAuthor = undefined;
+      if (isDecidedStatus(updated.status)) {
+        await this.loadDecisionAuthor(artefactId);
+      }
     }
   }
 

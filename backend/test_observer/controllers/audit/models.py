@@ -25,6 +25,11 @@ class AuditAuthorResponse(BaseModel):
     automation_name: str | None
 
 
+class DecisionAuthorResponse(BaseModel):
+    kind: Literal["user", "application", "automation"] | None
+    name: str | None
+
+
 class AuditListItemResponse(BaseModel):
     id: int
     created_at: datetime
@@ -36,6 +41,10 @@ class AuditHistoryResponse(BaseModel):
     count: int
     limit: int
     offset: int
+
+
+class ArtefactAuditHistoryResponse(AuditHistoryResponse):
+    decision_author: DecisionAuthorResponse
 
 
 class AuditDetailResponse(BaseModel):

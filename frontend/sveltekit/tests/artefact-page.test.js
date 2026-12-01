@@ -43,6 +43,8 @@ let EnvironmentExpandable;
 /** @type {import("svelte").Component<any> | undefined} */
 let ArtefactSignoffButton;
 /** @type {import("svelte").Component<any> | undefined} */
+let DecisionAuthor;
+/** @type {import("svelte").Component<any> | undefined} */
 let TestPlanExpandable;
 /** @type {typeof import("../tests/comment-editor-entry").mountCommentEditor | undefined} */
 let mountCommentEditor;
@@ -93,6 +95,9 @@ before(async () => {
   ));
   ({ default: ArtefactSignoffButton } = await vite.ssrLoadModule(
     "/src/lib/components/artefact/ArtefactSignoffButton.svelte",
+  ));
+  ({ default: DecisionAuthor } = await vite.ssrLoadModule(
+    "/src/lib/components/artefact/DecisionAuthor.svelte",
   ));
   ({ default: TestPlanExpandable } = await vite.ssrLoadModule(
     "/src/lib/components/artefact/TestPlanExpandable.svelte",
@@ -806,6 +811,125 @@ async function initializeStore() {
   await store.init(1);
   return store;
 }
+
+void test("decision author display distinguishes actors and unavailable history", () => {
+  if (!render || !DecisionAuthor) throw new Error("Component was not loaded");
+  const renderComponent = render;
+  const component = DecisionAuthor;
+  /**
+   * @param {import("../src/lib/types").ArtefactStatus} status
+   * @param {import("../src/lib/types/openapi").DecisionAuthorResponse | null | undefined} author
+   */
+  const body = (status, author) =>
+    renderComponent(component, { props: { status, author } }).body;
+  const approved = body("APPROVED", { kind: "user", name: "Alice" });
+  assert.match(approved, /by Alice/);
+  assert.doesNotMatch(approved, /Approved/);
+  assert.match(
+    body("MARKED_AS_FAILED", { kind: "user", name: "Carol" }),
+    /by Carol/,
+  );
+  assert.match(
+    body("APPROVED", { kind: "application", name: "CI" }),
+    /by CI \(application\)/,
+  );
+  assert.match(
+    body("MARKED_AS_FAILED", { kind: "automation", name: "Bot" }),
+    /by Bot \(automation\)/,
+  );
+  assert.match(body("APPROVED", null), /Author unavailable/);
+  assert.match(body("MARKED_AS_FAILED", undefined), /Loading author/);
+  assert.doesNotMatch(
+    body("UNDECIDED", { kind: "user", name: "Alice" }),
+    /Alice/,
+  );
+});
+
+void test("decision author refreshes after status changes and ignores stale pages", async () => {
+  if (!ArtefactPageStore) throw new Error("Store module was not loaded");
+  const pending = deferred();
+  const pendingPage = deferred();
+  const originalFetch = globalThis.fetch;
+  let authorRequests = 0;
+  globalThis.fetch = (url, options = {}) => {
+    const requestUrl =
+      typeof url === "string"
+        ? url
+        : url instanceof Request
+          ? url.url
+          : url.toString();
+    const path = new URL(requestUrl).pathname;
+    if (path.endsWith("/audit/artefacts/1")) {
+      assert.equal(new URL(requestUrl).searchParams.get("limit"), "1");
+      authorRequests++;
+      if (authorRequests === 1) return pending.promise;
+      if (authorRequests === 3) return pendingPage.promise;
+      return Promise.resolve(
+        jsonResponse({ decision_author: { kind: "user", name: "Bob" } }),
+      );
+    }
+    if (path.endsWith("/artefacts/1") && options.method === "PATCH") {
+      return Promise.resolve(
+        jsonResponse({ id: 1, status: "MARKED_AS_FAILED" }),
+      );
+    }
+    if (path.endsWith("/artefacts/1")) {
+      return Promise.resolve(jsonResponse({ id: 1, status: "APPROVED" }));
+    }
+    if (path.endsWith("/artefacts/2")) {
+      return Promise.resolve(jsonResponse({ id: 2, status: "UNDECIDED" }));
+    }
+    return Promise.resolve(jsonResponse([]));
+  };
+  try {
+    const store = new ArtefactPageStore();
+    await store.init(1);
+    await store.updateArtefactStatus(1, "MARKED_AS_FAILED");
+    assert.equal(store.decisionAuthor?.name, "Bob");
+    pending.resolve(
+      jsonResponse({ decision_author: { kind: "user", name: "Alice" } }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(store.decisionAuthor.name, "Bob");
+    await store.init(1);
+    await store.init(2);
+    pendingPage.resolve(
+      jsonResponse({ decision_author: { kind: "user", name: "Alice" } }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(store.decisionAuthor, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+void test("decision author lookup failure leaves the artefact visible", async () => {
+  if (!ArtefactPageStore) throw new Error("Store module was not loaded");
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (url) => {
+    const requestUrl =
+      typeof url === "string"
+        ? url
+        : url instanceof Request
+          ? url.url
+          : url.toString();
+    const path = new URL(requestUrl).pathname;
+    if (path.endsWith("/audit/artefacts/1"))
+      return Promise.resolve(new Response("", { status: 503 }));
+    if (path.endsWith("/artefacts/1"))
+      return Promise.resolve(jsonResponse({ id: 1, status: "APPROVED" }));
+    return Promise.resolve(jsonResponse([]));
+  };
+  try {
+    const store = new ArtefactPageStore();
+    await store.init(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(store.artefact?.id, 1);
+    assert.equal(store.decisionAuthor, null);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 /**
  * @param {{

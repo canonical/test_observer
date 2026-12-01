@@ -18,6 +18,7 @@
   import type { ArtefactPageStore } from "$lib/stores/artefact-page.svelte";
   import StagesBreadcrumb from "./StagesBreadcrumb.svelte";
   import ArtefactSignoffButton from "./ArtefactSignoffButton.svelte";
+  import DecisionAuthor from "./DecisionAuthor.svelte";
   import ReviewersAvatars from "$lib/components/dashboard/ReviewersAvatars.svelte";
 
   interface Props {
@@ -66,6 +67,7 @@
       canChangeStatus={store.canChangeArtefact}
       onstatuschange={handleStatusChange}
     />
+    <DecisionAuthor status={artefact.status} author={store.decisionAuthor} />
     <ReviewersAvatars
       reviewers={artefact.reviewers}
       allEnvironmentReviewsCount={artefact.all_environment_reviews_count}
