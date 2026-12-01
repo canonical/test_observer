@@ -21,8 +21,10 @@ import { Window } from "happy-dom";
  * @property {TestRequest[]} requests
  * @property {() => void} resetApi
  * @property {() => void} resetAuth
+ * @property {() => void} restoreAuthFetch
  * @property {(handler: (fetcher: typeof fetch) => Promise<"authenticated" | "unauthenticated" | "unknown">) => void} setAuthHandler
  * @property {string[]} authChecks
+ * @property {typeof import("../src/lib/stores/user.svelte").userStore} userStore
  * @property {typeof import("./test-results-api.js").FetchError} FetchError
  * @property {(handler: ApiHandler) => void} setHandler
  * @property {(component: object) => Promise<void>} unmountPage
@@ -91,10 +93,6 @@ before(async () => {
                 find: "$lib/api/client",
                 replacement: resolve("tests/test-results-api.js"),
               },
-              {
-                find: "$lib/stores/user.svelte",
-                replacement: resolve("tests/test-results-user.js"),
-              },
               { find: "$lib", replacement: resolve("src/lib") },
             ],
           },
@@ -150,6 +148,7 @@ before(async () => {
 });
 
 after(async () => {
+  harness?.restoreAuthFetch();
   for (const [name, descriptor] of originalGlobals) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor);
     else Reflect.deleteProperty(globalThis, name);
@@ -2610,6 +2609,7 @@ void test("Search request 401 distinguishes unauthenticated users and returns to
     `http://localhost:30000/v1/auth/saml/login?return_to=${encodeURIComponent(currentUrl)}`,
   );
   assert.equal(harness.authChecks.length, 1);
+  assert.equal(harness.userStore.current, null);
   assert.equal(target.querySelector(".retry-button"), null);
   assert.equal(target.querySelector(".pager"), null);
 
@@ -2639,6 +2639,7 @@ void test("authenticated Search 403 is forbidden and can be retried", async () =
   assert.equal(target.querySelector(".login-link"), null);
   assert.ok(target.querySelector(".retry-button"));
   assert.equal(harness.authChecks.length, 1);
+  assert.equal(harness.userStore.current?.email, "search-user@example.com");
   clickButton(target, ".retry-button");
   await settlePromises();
   assert.equal(requests, 2);
@@ -2716,13 +2717,32 @@ void test("Search 5xx and malformed result responses remain retryable request er
   }
 });
 
-void test("stale Search 401 session checks cannot replace a newer URL result", async () => {
+void test("stale Search 401 session checks cannot mutate shared auth state", async () => {
   assert.ok(harness);
   const authCheck = deferred();
+  const existingUser = {
+    id: 42,
+    email: "existing-user@example.com",
+    name: "Existing User",
+    launchpad_handle: null,
+    teams: [],
+    is_admin: true,
+  };
   let sessionCheckStarted = false;
   harness.resetApi();
   harness.resetAuth();
   harness.resetSearchUrl("http://localhost/test-results?page=1&page_size=25");
+  assert.equal(
+    await harness.userStore.refresh(() =>
+      Promise.resolve(
+        new Response(JSON.stringify(existingUser), {
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    ),
+    "authenticated",
+  );
+  assert.equal(harness.userStore.isConfirmedAdmin, true);
   const SearchFetchError = harness.FetchError;
   harness.setHandler((path) => {
     const offset = Number(
@@ -2745,17 +2765,21 @@ void test("stale Search 401 session checks cannot replace a newer URL result", a
     return authCheck.promise;
   });
   const { component, target } = mountInDocument();
-  await settlePromises();
-  assert.equal(sessionCheckStarted, true);
+  try {
+    await settlePromises();
+    assert.equal(sessionCheckStarted, true);
 
-  harness.resetSearchUrl("http://localhost/test-results?page=2&page_size=25");
-  await settlePromises();
-  assert.match(target.textContent, /active-newer-url/);
-  authCheck.resolve("unauthenticated");
-  await settlePromises();
-  assert.match(target.textContent, /active-newer-url/);
-  assert.doesNotMatch(target.textContent, /need to be logged in/i);
-  assert.equal(target.querySelector(".login-link"), null);
-
-  await unmountFromDocument(component, target);
+    harness.resetSearchUrl("http://localhost/test-results?page=2&page_size=25");
+    await settlePromises();
+    assert.match(target.textContent, /active-newer-url/);
+    authCheck.resolve("unauthenticated");
+    await settlePromises();
+    assert.match(target.textContent, /active-newer-url/);
+    assert.doesNotMatch(target.textContent, /need to be logged in/i);
+    assert.equal(target.querySelector(".login-link"), null);
+    assert.deepEqual(harness.userStore.current, existingUser);
+    assert.equal(harness.userStore.isConfirmedAdmin, true);
+  } finally {
+    await unmountFromDocument(component, target);
+  }
 });

@@ -9,7 +9,13 @@ import {
   resetApi,
   setHandler,
 } from "./test-results-api.js";
-import { authChecks, resetAuth, setAuthHandler } from "./test-results-user.js";
+import {
+  authChecks,
+  resetAuth,
+  restoreAuthFetch,
+  setAuthHandler,
+  userStore,
+} from "./test-results-user.js";
 import { pageProps } from "./test-results-runtime.svelte.js";
 
 /**
@@ -38,7 +44,9 @@ export {
   requests,
   resetApi,
   resetAuth,
+  restoreAuthFetch,
   setAuthHandler,
+  userStore,
   setHandler,
   unmount as unmountPage,
 };

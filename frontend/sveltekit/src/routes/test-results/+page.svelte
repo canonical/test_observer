@@ -604,7 +604,10 @@
         ) {
           let authStatus: "authenticated" | "unauthenticated" | "unknown";
           try {
-            authStatus = await userStore.refresh(globalThis.fetch);
+            authStatus = await userStore.refresh(
+              globalThis.fetch,
+              controller.signal,
+            );
           } catch {
             authStatus = "unknown";
           }
