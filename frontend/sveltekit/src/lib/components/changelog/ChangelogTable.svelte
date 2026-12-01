@@ -48,9 +48,11 @@
                   : ""}</td
               >
               <td>
-                <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-                <a href={`${detailBase}/${entry.id}`}>Detail</a>
-                <AuditJsonButton {artefactId} {reviewId} auditId={entry.id} />
+                <div class="actions">
+                  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+                  <a href={`${detailBase}/${entry.id}`}>Detail</a>
+                  <AuditJsonButton {artefactId} {reviewId} auditId={entry.id} />
+                </div>
               </td>
             </tr>
           {/each}
@@ -81,6 +83,12 @@
   td {
     padding: 12px;
     border-bottom: 1px solid var(--lp-color-border-low-contrast);
+  }
+  .actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
   }
   nav {
     display: flex;

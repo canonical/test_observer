@@ -222,7 +222,9 @@ void test("detail shows auth, missing and retry states and renders a snapshot", 
   );
   assert.ok(
     [...target.querySelectorAll("button")].some(
-      (button) => button.textContent === "JSON",
+      (button) =>
+        button.textContent === "JSON" &&
+        button.getAttribute("aria-label") === "Open JSON for audit entry 12",
     ),
   );
   const rows = [...target.querySelectorAll("tbody tr")].map((row) =>

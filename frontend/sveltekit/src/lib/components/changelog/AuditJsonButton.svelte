@@ -76,6 +76,33 @@
   }
 </script>
 
-<button type="button" disabled={loading} onclick={openJson}>JSON</button>
+<button
+  type="button"
+  aria-label={`Open JSON for audit entry ${auditId}`}
+  disabled={loading}
+  onclick={openJson}>JSON</button
+>
 {#if loading}<span role="status">Loading JSON…</span>{/if}
 {#if error}<span role="alert">{error}</span>{/if}
+
+<style>
+  button {
+    box-sizing: border-box;
+    min-height: 2rem;
+    padding: 0.25rem 0.625rem;
+    border: 1px solid var(--lp-color-border-default, #ccc);
+    border-radius: 0.25rem;
+    color: var(--lp-color-text-default, #222);
+    background: var(--lp-color-background-default, #fff);
+    font: inherit;
+    cursor: pointer;
+  }
+  button:focus-visible {
+    outline: 2px solid var(--lp-color-brand-default, #06c);
+    outline-offset: 1px;
+  }
+  button:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
+  }
+</style>

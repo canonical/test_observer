@@ -99,7 +99,10 @@ void test("table renders entries, empty pages and pagination", () => {
   assert.match(html, /Alice \(user\)/);
   assert.match(html, /href="\/base\/changelog"/);
   assert.match(html, /href="\/wip\/items\/3\/changelog\/1"/);
-  assert.match(html, /<button[^>]*>JSON<\/button>/);
+  assert.match(
+    html,
+    /<button[^>]*aria-label="Open JSON for audit entry 1"[^>]*>JSON<\/button>/,
+  );
   const review = render(Table, {
     props: {
       ...props,
@@ -108,7 +111,10 @@ void test("table renders entries, empty pages and pagination", () => {
     },
   }).body;
   assert.match(review, /href="\/wip\/items\/3\/environments\/8\/changelog\/1"/);
-  assert.match(review, /<button[^>]*>JSON<\/button>/);
+  assert.match(
+    review,
+    /<button[^>]*aria-label="Open JSON for audit entry 1"[^>]*>JSON<\/button>/,
+  );
   assert.doesNotMatch(html, />Next</);
   const empty = render(Table, {
     props: { ...props, history: { ...history, count: 0, entries: [] } },
