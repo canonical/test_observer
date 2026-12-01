@@ -45,6 +45,10 @@
   import SearchSuggestionPicker from "$lib/components/SearchSuggestionPicker.svelte";
   import SearchMetadataEditor from "$lib/components/SearchMetadataEditor.svelte";
   import SearchGridActions from "$lib/components/search/SearchGridActions.svelte";
+  import SearchGridValueCell from "$lib/components/search/SearchGridValueCell.svelte";
+  import SearchGridValueDialog, {
+    type SearchGridValues,
+  } from "$lib/components/search/SearchGridValueDialog.svelte";
   import SearchResultDetails from "$lib/components/search/SearchResultDetails.svelte";
   import AppliedSearchFilterChips from "$lib/components/search/AppliedSearchFilterChips.svelte";
   import { createTrackColumnWidthActions } from "$lib/components/dashboard/trackColumnWidthActions";
@@ -107,6 +111,13 @@
     return { id: field, field, header: optionalColumns[field], visible: false };
   }
 
+  type ValueColumn = "issues" | "reviewers" | "executionMetadata";
+  const valueNouns = {
+    issues: "issue",
+    reviewers: "reviewer",
+    executionMetadata: "metadata pair",
+  } as const;
+
   type TestResultGridRow = Record<string, unknown> & {
     id: number;
     createdAt: string;
@@ -120,7 +131,10 @@
     environmentBuildArchitecture: string;
     testPlan: string;
     runHref: string | null;
-  } & Record<keyof typeof optionalColumns, string>;
+    issues: TestResultSearchPageRow["test_result"]["issues"];
+    reviewers: TestResultSearchPageRow["artefact"]["reviewers"];
+    executionMetadata: TestResultSearchPageRow["test_execution"]["execution_metadata"];
+  } & Record<Exclude<keyof typeof optionalColumns, ValueColumn>, string>;
 
   let { data }: PageProps = $props();
   const searchBasePath = resolve("").replace(/\/$/, "");
@@ -204,23 +218,9 @@
       rerunRequested: row.test_execution.rerun_is_requested ? "Yes" : "No",
       latestExecution: row.test_execution.execution_is_latest ? "Yes" : "No",
       templateId: row.test_result.template_id || "—",
-      issues:
-        row.test_result.issues
-          .map(({ id, key, title }) => `${key || `#${id}`} — ${title}`)
-          .join("; ") || "—",
-      reviewers:
-        row.artefact.reviewers
-          .map(
-            ({ id, name, launchpad_handle }) =>
-              [name, launchpad_handle ? `@${launchpad_handle}` : ""]
-                .filter(Boolean)
-                .join(" ") || `#${id}`,
-          )
-          .join("; ") || "—",
-      executionMetadata:
-        row.test_execution.execution_metadata
-          .map(({ category, value }) => `${category}: ${value}`)
-          .join("; ") || "—",
+      issues: row.test_result.issues,
+      reviewers: row.artefact.reviewers,
+      executionMetadata: row.test_execution.execution_metadata,
       environment: row.test_execution.environment.name || "—",
       architecture: row.artefact_build.architecture || "—",
       runHref: searchRunPath(row, data.artefactFamilies, searchBasePath),
@@ -252,6 +252,14 @@
   let selectedDetails = $state<DetailsSelection | null>(null);
   let invalidatedDetails = $state<DetailsSelection | null>(null);
   let tableRegion = $state<HTMLElement | null>(null);
+  interface ValueSelection {
+    dataset: TestResultSearchPageResponse;
+    owner: string;
+    trigger: HTMLButtonElement;
+    values: SearchGridValues;
+  }
+  let valueSelection = $state.raw<ValueSelection | null>(null);
+  let invalidatedValueSelection: ValueSelection | null = null;
 
   type DraftKey =
     | "families"
@@ -598,10 +606,90 @@
       field: "testPlan",
     },
     optionalColumn("templateId"),
-    optionalColumn("issues"),
-    optionalColumn("reviewers"),
-    optionalColumn("executionMetadata"),
+    valueColumn("issues"),
+    valueColumn("reviewers"),
+    valueColumn("executionMetadata"),
   ];
+
+  function valueColumn(
+    field: ValueColumn,
+  ): GridColumns<TestResultGridRow>[number] {
+    return {
+      ...optionalColumn(field),
+      cell: ({ row }) => {
+        const result = row.original;
+        const owner = `${result.id}:${field}`;
+        return renderComponent(SearchGridValueCell, {
+          count: result[field].length,
+          noun: valueNouns[field],
+          owner,
+          onshow: (trigger: HTMLButtonElement) =>
+            showValues(result, field, owner, trigger),
+        });
+      },
+    };
+  }
+
+  function showValues(
+    row: TestResultGridRow,
+    field: ValueColumn,
+    owner: string,
+    trigger: HTMLButtonElement,
+  ) {
+    if (!live || !currentResponse || !rows.includes(row)) return;
+    // Snapshot the items so reusing a virtualized cell cannot change the modal.
+    const items =
+      field === "issues"
+        ? row.issues.map(({ id, key, title }) => ({
+            label: key ? `#${id} · ${key}` : `#${id}`,
+            detail: title,
+          }))
+        : field === "reviewers"
+          ? row.reviewers.map(({ id, name, launchpad_handle }) => ({
+              label: name || `#${id}`,
+              detail: launchpad_handle ? `@${launchpad_handle}` : undefined,
+            }))
+          : row.executionMetadata.map(({ category, value }) => ({
+              label: category,
+              detail: value,
+            }));
+    if (!items.length) return;
+    trigger.focus({ preventScroll: true });
+    invalidatedValueSelection = null;
+    valueSelection = {
+      dataset: currentResponse,
+      owner,
+      trigger,
+      values: {
+        heading: optionalColumns[field],
+        noun: valueNouns[field],
+        items,
+        metadata: field === "executionMetadata",
+      },
+    };
+  }
+
+  function closeValues() {
+    const previous = valueSelection ?? invalidatedValueSelection;
+    valueSelection = null;
+    invalidatedValueSelection = null;
+    if (!live || !previous) return;
+    const { dataset, owner, trigger } = previous;
+    const target =
+      dataset === currentResponse &&
+      trigger.isConnected &&
+      trigger.dataset.searchValueOwner === owner
+        ? trigger
+        : tableRegion;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+  }
+
+  $effect.pre(() => {
+    if (valueSelection && valueSelection.dataset !== currentResponse) {
+      invalidatedValueSelection = valueSelection;
+      valueSelection = null;
+    }
+  });
 
   $effect.pre(() => {
     const key = searchFilterQueryKey(page.url.searchParams);
@@ -1852,6 +1940,11 @@
     </p>
   {/if}
 </section>
+
+<SearchGridValueDialog
+  values={valueSelection?.values ?? null}
+  onclose={closeValues}
+/>
 
 <SearchResultDetails
   result={detailsResult}

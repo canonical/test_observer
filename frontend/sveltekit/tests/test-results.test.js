@@ -502,6 +502,126 @@ void test("Run links use configured family routes and the deployment base", asyn
   await unmountFromDocument(component, target);
 });
 
+void test("optional value columns open a local dialog and restore focus", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetSearchUrl();
+  const row = makeRow(5, "value-case");
+  row.test_result.issues = [{ id: 7, key: "ISSUE-7", title: "Attachment" }];
+  row.artefact.reviewers = [
+    { id: 8, name: "Reviewer", launchpad_handle: "user" },
+  ];
+  row.test_execution.execution_metadata = [
+    { category: "device", value: "arm64" },
+    { category: "device", value: "amd64" },
+  ];
+  harness.setHandler(() =>
+    Promise.resolve(makePage([row, makeRow(2, "empty-case")])),
+  );
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    clickButton(target, '[aria-label="Created column menu"]');
+    await settlePromises();
+    const choose = [...target.querySelectorAll('button[role="menuitem"]')].find(
+      (item) => item.textContent.trim() === "Choose columns",
+    );
+    assert.ok(choose);
+    /** @type {HTMLElement} */ (/** @type {unknown} */ (choose)).click();
+    await settlePromises();
+    const options = [
+      ...target.querySelectorAll(
+        '.sv-grid-choose-columns-menu [role="option"]',
+      ),
+    ];
+    assert.deepEqual(
+      options.map((item) => item.textContent.trim()),
+      [
+        "Actions",
+        "Created",
+        "Family",
+        "Artefact",
+        "Stage",
+        "Archived",
+        "Test Case",
+        "Category",
+        "Test Execution ID",
+        "Execution Status",
+        "Rerun Requested",
+        "Latest Execution",
+        "Status",
+        "Track",
+        "Version",
+        "Environment / Build Architecture",
+        "Architecture",
+        "Environment",
+        "Test Plan",
+        "Template ID",
+        "Issues",
+        "Reviewers",
+        "Execution Metadata",
+      ],
+    );
+    for (const name of ["Issues", "Reviewers", "Execution Metadata"]) {
+      const option = options.find((item) => item.textContent.trim() === name);
+      assert.ok(option, name);
+      assert.equal(option.getAttribute("aria-selected"), "false");
+      /** @type {HTMLElement} */ (/** @type {unknown} */ (option)).click();
+      await settlePromises();
+    }
+    assert.equal(
+      target.querySelectorAll("[data-search-value-owner]").length,
+      3,
+    );
+    const cases = /** @type {const} */ ([
+      ["issues", /ISSUE-7.*Attachment/s],
+      ["reviewers", /Reviewer.*@user/s],
+      ["executionMetadata", /arm64.*amd64/s],
+    ]);
+    for (const [field, content] of cases) {
+      const selector = `[data-search-value-owner="5:${field}"]`;
+      clickButton(target, selector);
+      await settlePromises();
+      const dialog = target.querySelector(
+        "dialog.search-grid-value-dialog[open]",
+      );
+      assert.ok(dialog);
+      assert.match(dialog.textContent, content);
+      if (field === "executionMetadata")
+        assert.equal(dialog.querySelectorAll("tbody tr").length, 2);
+      const close = [...dialog.querySelectorAll("button")].find(
+        (button) => button.textContent.trim() === "Close",
+      );
+      assert.ok(close);
+      close.click();
+      await settlePromises();
+      assert.equal(
+        target.ownerDocument.activeElement,
+        target.querySelector(selector),
+      );
+    }
+    assert.equal(
+      harness.requests.length,
+      1,
+      "value dialogs need no extra API requests",
+    );
+    clickButton(target, '[data-search-value-owner="5:reviewers"]');
+    await settlePromises();
+    harness.resetSearchUrl("http://localhost/test-results?artefacts=other");
+    await settlePromises();
+    assert.equal(
+      target.querySelector("dialog.search-grid-value-dialog[open]"),
+      null,
+    );
+    assert.equal(
+      target.ownerDocument.activeElement,
+      target.querySelector(".results-page"),
+    );
+  } finally {
+    await unmountFromDocument(component, target);
+  }
+});
+
 void test("Run path uses API family names, encoded route names, and both IDs", () => {
   assert.ok(harness);
   const row = makeRow(5, "case");
