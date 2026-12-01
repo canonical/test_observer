@@ -13,11 +13,11 @@
 # SPDX-FileCopyrightText: Copyright 2025 Canonical Ltd.
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import pytest
 from fastapi.testclient import TestClient
 
 from test_observer.common.enums import Permission
 from test_observer.data_access.models import IssueTestResultAttachmentRule
-from test_observer.data_access.models_enums import FamilyName
 from tests.conftest import make_authenticated_request
 from tests.data_generator import DataGenerator
 
@@ -163,10 +163,46 @@ def test_issue_attach_no_filters(test_client: TestClient, generator: DataGenerat
     assert resp.status_code == 422
 
 
+@pytest.mark.parametrize("detach", [False, True])
+def test_issue_attachments_filter_by_exact_artefact_ids(
+    test_client: TestClient, generator: DataGenerator, detach: bool
+):
+    environment = generator.gen_environment()
+    test_case = generator.gen_test_case()
+    results = []
+    for branch in ["", "testing"]:
+        artefact = generator.gen_artefact(branch=branch)
+        build = generator.gen_artefact_build(artefact)
+        execution = generator.gen_test_execution(build, environment)
+        results.append(generator.gen_test_result(test_case, execution))
+    issue = generator.gen_issue()
+    if detach:
+        assert (
+            auth_post_bulk(
+                test_client,
+                attach_endpoint.format(id=issue.id),
+                {"test_results": [result.id for result in results]},
+            ).status_code
+            == 200
+        )
+    target_id = results[0].test_execution.artefact_build.artefact_id
+    endpoint = detach_endpoint if detach else attach_endpoint
+
+    response = auth_post_bulk(
+        test_client,
+        endpoint.format(id=issue.id),
+        {"test_results_filters": {"artefact_ids": [target_id]}},
+    )
+
+    assert response.status_code == 200
+    expected_result = results[1] if detach else results[0]
+    assert {attachment.test_result_id for attachment in issue.test_result_attachments} == {expected_result.id}
+
+
 def test_issue_attach_with_filters_family(test_client: TestClient, generator: DataGenerator):
     # Create two artefacts with different families
-    artefact_snap = generator.gen_artefact(family=FamilyName.snap, name="snap1")
-    artefact_charm = generator.gen_artefact(family=FamilyName.charm, name="charm1")
+    artefact_snap = generator.gen_artefact(family="snap", name="snap1")
+    artefact_charm = generator.gen_artefact(family="charm", name="charm1")
     build_snap = generator.gen_artefact_build(artefact_snap)
     build_charm = generator.gen_artefact_build(artefact_charm)
     env = generator.gen_environment()
@@ -181,12 +217,31 @@ def test_issue_attach_with_filters_family(test_client: TestClient, generator: Da
     resp = auth_post_bulk(
         test_client,
         attach_endpoint.format(id=issue.id),
-        {"test_results_filters": {"families": ["snap"]}},
+        {"test_results_filters": {"families": ["snap", "unknown"]}},
     )
     assert resp.status_code == 200
     attached_ids = {a.test_result.id for a in issue.test_result_attachments}
     assert tr_snap.id in attached_ids
     assert tr_charm.id not in attached_ids
+
+
+def test_issue_attach_with_unknown_family_filter_matches_no_results(test_client: TestClient, generator: DataGenerator):
+    artefact = generator.gen_artefact(family="snap", name="snap-unknown-family-filter")
+    build = generator.gen_artefact_build(artefact)
+    env = generator.gen_environment()
+    tc = generator.gen_test_case()
+    test_result = generator.gen_test_result(tc, generator.gen_test_execution(build, env))
+    issue = generator.gen_issue()
+
+    resp = auth_post_bulk(
+        test_client,
+        attach_endpoint.format(id=issue.id),
+        {"test_results_filters": {"families": ["unknown"]}},
+    )
+
+    assert resp.status_code == 200
+    attached_ids = {attachment.test_result.id for attachment in issue.test_result_attachments}
+    assert test_result.id not in attached_ids
 
 
 def test_issue_detach_with_filters_environment(test_client: TestClient, generator: DataGenerator):

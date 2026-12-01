@@ -16,7 +16,7 @@ import { Window } from "happy-dom";
 /**
  * @typedef {object} TestResultsHarness
  * @property {() => void} flushSync
- * @property {(target: HTMLElement, data: {artefactFamilies: unknown[]; apiFamilyNames: string[]; familyNamesError: boolean}) => object} mountPage
+ * @property {typeof import("./test-results-entry.js").mountPage} mountPage
  * @property {TestRequest[]} requests
  * @property {() => void} resetApi
  * @property {(handler: ApiHandler) => void} setHandler
@@ -27,12 +27,14 @@ import { Window } from "happy-dom";
  * @property {() => void} searchHistoryForward
  * @property {(params: URLSearchParams) => {page: number; pageSize: number; problems: string[]}} parseSearchPageState
  * @property {(params: URLSearchParams, familyNames?: string[]) => {filters: import("../src/lib/searchPageFilters.ts").SearchFilters; problems: string[]}} parseSearchFilters
+ * @property {(row: SearchPageRow, families: import("../src/lib/types/openapi.ts").FamilyResponse[] | null, basePath: string) => string | null} searchRunPath
  * @property {() => import("../src/lib/searchPageFilters.ts").SearchFilters} emptySearchFilters
  * @property {(filters: import("../src/lib/searchPageFilters.ts").SearchFilters, source?: URLSearchParams) => URLSearchParams} serializeSearchFilters
  * @property {(filters: import("../src/lib/searchPageFilters.ts").SearchFilters) => URLSearchParams} searchFilterRequestParams
  * @property {(filters: import("../src/lib/searchPageFilters.ts").SearchFilters) => string[]} validateSearchFilters
- * @property {(document: unknown) => string[]} extractApiFamilyNames
- * @property {(fetcher: typeof fetch, apiRoot: string) => Promise<string[]>} fetchApiFamilyNames
+ * @property {(value: string) => string} encodeMetadataPart
+ * @property {string[]} invalidations
+ * @property {(event: {fetch: typeof fetch; depends: (...deps: string[]) => void; parent: () => Promise<{artefactFamilies: import("../src/lib/types/openapi.ts").FamilyResponse[] | null; artefactFamiliesUnauthorized: boolean}>}) => Promise<{apiFamilyNames: string[]; familyNamesError: boolean}>} loadTestResultsPage
  * @property {(count: number, pageSize: number) => number} searchLastPage
  * @property {(currentPage: number, totalPages: number) => (number | "gap")[]} searchPageItems
  * @property {(source: URLSearchParams, page: number) => URLSearchParams} searchPageParams
@@ -63,13 +65,17 @@ before(async () => {
               resolveId(id) {
                 if (id === "$app/state") return "\0test:$app/state";
                 if (id === "$app/navigation") return "\0test:$app/navigation";
+                if (id === "$app/paths") return "\0test:$app/paths";
               },
               load(id) {
                 if (id === "\0test:$app/state") {
                   return `export { page } from ${JSON.stringify(resolve("tests/test-results-runtime.svelte.js"))};`;
                 }
                 if (id === "\0test:$app/navigation") {
-                  return `export { testGoto as goto } from ${JSON.stringify(resolve("tests/test-results-runtime.svelte.js"))};`;
+                  return `export { testGoto as goto, testInvalidate as invalidate } from ${JSON.stringify(resolve("tests/test-results-runtime.svelte.js"))};`;
+                }
+                if (id === "\0test:$app/paths") {
+                  return `export { testResolve as resolve } from ${JSON.stringify(resolve("tests/test-results-runtime.svelte.js"))};`;
                 }
               },
             },
@@ -106,6 +112,7 @@ before(async () => {
     "Element",
     "HTMLElement",
     "HTMLMediaElement",
+    "HTMLDialogElement",
     "Event",
     "MouseEvent",
     "ResizeObserver",
@@ -209,19 +216,44 @@ function clickButton(target, selector) {
   /** @type {HTMLButtonElement} */ (/** @type {unknown} */ (button)).click();
 }
 
-function mountInDocument(
-  data = {
-    apiFamilyNames: ["snap", "deb", "charm", "image", "solution"],
-    familyNamesError: false,
-  },
-) {
+/** @param {{querySelector: (selector: string) => unknown}} target */
+function openFilterDrawer(target) {
+  const button = target.querySelector(
+    'button[aria-controls="test-result-filter-drawer"]',
+  );
+  assert.ok(button);
+  /** @type {HTMLButtonElement} */ (/** @type {unknown} */ (button)).click();
+}
+
+/** @param {unknown} target @param {"input" | "change"} type */
+function dispatchBrowserEvent(target, type) {
+  assert.ok(browserWindow);
+  const eventTarget = /** @type {{dispatchEvent: (event: Event) => void}} */ (
+    /** @type {unknown} */ (target)
+  );
+  eventTarget.dispatchEvent(
+    /** @type {Event} */ (
+      /** @type {unknown} */ (new browserWindow.Event(type, { bubbles: true }))
+    ),
+  );
+}
+
+/** @param {{artefactFamilies?: import("../src/lib/types/openapi.ts").FamilyResponse[] | null; artefactFamiliesUnauthorized?: boolean; apiFamilyNames?: string[]; familyNamesError?: boolean}} [data] */
+function mountInDocument(data = {}) {
   assert.ok(harness);
   assert.ok(browserWindow);
   const target = browserWindow.document.createElement("div");
   browserWindow.document.body.append(target);
+  const pageData = {
+    artefactFamilies: [],
+    artefactFamiliesUnauthorized: false,
+    apiFamilyNames: ["snap", "deb", "charm", "image", "solution"],
+    familyNamesError: false,
+    ...data,
+  };
   const component = harness.mountPage(
     /** @type {HTMLElement} */ (/** @type {unknown} */ (target)),
-    { artefactFamilies: [], ...data },
+    pageData,
   );
   return { component, target };
 }
@@ -316,10 +348,11 @@ void test("loads the first server page and preserves server row order", async ()
     "Version",
     "Environment / Build Architecture",
     "Test Plan",
+    "Run",
   ]);
   assert.equal(
     target.querySelectorAll(".sv-grid-resize-handle[role=separator]").length,
-    10,
+    11,
   );
   assert.equal(target.querySelectorAll('[aria-label^="Filter "]').length, 0);
   assert.equal(target.querySelectorAll('[role="checkbox"]').length, 0);
@@ -350,6 +383,61 @@ void test("loads the first server page and preserves server row order", async ()
   assertRequest(harness.requests[0]);
 
   await unmountFromDocument(component, target);
+});
+
+void test("Run links use configured family routes and the deployment base", async () => {
+  assert.ok(harness);
+  const mapped = makeRow(5, "routed-case");
+  mapped.artefact.family = "custom family";
+  const unmapped = makeRow(2, "unmapped-case");
+  unmapped.artefact.family = "deb";
+  harness.resetApi();
+  harness.resetSearchUrl();
+  harness.setHandler(() => Promise.resolve(makePage([mapped, unmapped])));
+
+  const { component, target } = mountInDocument({
+    artefactFamilies: [{ name: "custom family" }],
+  });
+  await settlePromises();
+
+  const link = target.querySelector('a[aria-label="View Run for routed-case"]');
+  assert.ok(link);
+  assert.equal(
+    link.getAttribute("href"),
+    "/custom/base/family/custom%20family/205?testExecutionId=105&testResultId=5",
+  );
+  assert.match(target.textContent, /Run unavailable/);
+  const unmappedRow = [...target.querySelectorAll("tbody tr")].find((row) =>
+    row.textContent.includes("unmapped-case"),
+  );
+  assert.ok(unmappedRow);
+  assert.equal(unmappedRow.querySelector("a"), null);
+  assert.equal(
+    harness.requests.length,
+    1,
+    "rendering links sends no extra request",
+  );
+
+  await unmountFromDocument(component, target);
+});
+
+void test("Run path uses API family names, encoded route names, and both IDs", () => {
+  assert.ok(harness);
+  const row = makeRow(5, "case");
+  row.artefact.family = "custom route";
+  assert.equal(
+    harness.searchRunPath(row, [{ name: "custom route" }], "/custom/base/"),
+    "/custom/base/family/custom%20route/205?testExecutionId=105&testResultId=5",
+  );
+  assert.equal(
+    harness.searchRunPath(row, [{ name: "custom route" }], "/"),
+    "/family/custom%20route/205?testExecutionId=105&testResultId=5",
+  );
+  assert.equal(
+    harness.searchRunPath(row, [{ name: "another-family" }], ""),
+    null,
+  );
+  assert.equal(harness.searchRunPath(row, null, ""), null);
 });
 
 void test("requests an applied page URL with only server paging parameters", async () => {
@@ -405,6 +493,14 @@ void test("invalid, duplicate, unsupported, and unsafe URL paging state sends no
     "?from_date=2026-02-02T00%3A00%3A00Z&until_date=2026-02-01T00%3A00%3A00Z",
     "?unsupported_filter=value",
     "?artefacts=",
+    "?artefact_is_archived=TRUE",
+    "?execution_is_latest=true&execution_is_latest=false",
+    "?issues=0",
+    "?issues=any&issues=42",
+    "?reviewer_ids=9007199254740992",
+    "?execution_metadata=not-json",
+    "?execution_metadata=",
+    "?assignee_ids=any",
   ];
   for (const query of invalidUrls) {
     harness.resetApi();
@@ -797,6 +893,154 @@ void test("session-only resize controls remain and no width persistence is intro
   assert.doesNotMatch(source, /localStorage|sessionStorage/);
 });
 
+void test("filter drawer keeps results visible and requires explicit Search to apply drafts", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetSearchUrl(
+    "http://localhost/test-results?page=2&page_size=25&families=snap&artefact_stages=edge",
+  );
+  harness.setHandler((path) => {
+    const params = new URL(path, "http://localhost/").searchParams;
+    const limit = Number(params.get("limit"));
+    const offset = Number(params.get("offset"));
+    return Promise.resolve(
+      makePage(makeRows(75, limit, offset), { limit, offset, count: 75 }),
+    );
+  });
+  const { component, target } = mountInDocument({
+    artefactFamilies: [{ name: "snap" }],
+  });
+  await settlePromises();
+  assert.equal(harness.requests.length, 1);
+
+  const toggle = target.querySelector(
+    'button[aria-controls="test-result-filter-drawer"]',
+  );
+  assert.ok(toggle);
+  openFilterDrawer(target);
+  await settlePromises();
+  const dialog = target.querySelector("dialog#test-result-filter-drawer");
+  assert.ok(dialog);
+  assert.equal(dialog.hasAttribute("open"), true);
+  assert.equal(
+    dialog.getAttribute("aria-labelledby"),
+    "test-result-filter-title",
+  );
+  assert.equal(toggle.getAttribute("aria-haspopup"), "dialog");
+  assert.equal(toggle.getAttribute("aria-expanded"), "true");
+  assert.equal(dialog.contains(target.ownerDocument.activeElement), true);
+
+  const visibleRows = target.querySelectorAll("tbody tr.sv-grid-row");
+  assert.ok(visibleRows.length > 0);
+  assert.ok(visibleRows.length <= 25);
+  assert.equal(target.querySelector(".grid-wrapper")?.closest("dialog"), null);
+  assert.match(
+    target.querySelector(".range")?.textContent ?? "",
+    /of 75 results/,
+  );
+  assert.ok(target.querySelector('nav[aria-label="Test result pages"]'));
+
+  for (const selector of [
+    '[name="families"]',
+    '[name="test_result_statuses"]',
+    '[name="artefacts"]',
+    '[name="artefact_versions"]',
+    '[name="artefact_tracks"]',
+    '[name="environments"]',
+    '[name="test_cases"]',
+    '[name="test_plans"]',
+    '[name="from_date"]',
+    '[name="until_date"]',
+    '[name="template_ids"]',
+    '[name="artefact_stages"][value=""]',
+    '[name="artefact_stages"][value="edge"]',
+    '[name="test_execution_statuses"]',
+    '[name="artefact_is_archived"]',
+    '[name="rerun_is_requested"]',
+    '[name="execution_is_latest"]',
+    '[name="issues-mode"]',
+    '[name="reviewer_ids-mode"]',
+    '[name="metadata-category"]',
+    '[name="metadata-value"]',
+  ]) {
+    assert.ok(dialog.querySelector(selector), `drawer contains ${selector}`);
+  }
+  assert.equal(
+    /** @type {HTMLInputElement} */ (
+      /** @type {unknown} */ (
+        dialog.querySelector('[name="artefact_stages"][value="edge"]')
+      )
+    ).checked,
+    true,
+  );
+  assert.equal(
+    dialog.querySelector('[name="artefact_stages"][value="stable"]'),
+    null,
+  );
+  assert.doesNotMatch(dialog.textContent, /not configured/);
+
+  clickButton(target, '[aria-label="Close filters"]');
+  await settlePromises();
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(target.ownerDocument.activeElement, toggle);
+
+  openFilterDrawer(target);
+  await settlePromises();
+  const artefactInput = target.querySelector('[name="artefacts"]');
+  assert.ok(artefactInput);
+  const input = /** @type {HTMLTextAreaElement} */ (
+    /** @type {unknown} */ (artefactInput)
+  );
+  input.value = "draft-only";
+  dispatchBrowserEvent(input, "input");
+  await settlePromises();
+  assert.equal(harness.requests.length, 1, "draft edits do not fetch");
+  assert.equal(
+    new URL(harness.currentSearchUrl()).searchParams.has("artefacts"),
+    false,
+  );
+  assert.match(target.textContent, /Changes not applied/);
+
+  assert.ok(browserWindow);
+  dialog.dispatchEvent(
+    new browserWindow.KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+    }),
+  );
+  await settlePromises();
+  assert.equal(dialog.hasAttribute("open"), false);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(target.ownerDocument.activeElement, toggle);
+  assert.equal(harness.requests.length, 1, "Escape closes without applying");
+
+  openFilterDrawer(target);
+  await settlePromises();
+  assert.equal(
+    /** @type {HTMLTextAreaElement} */ (
+      /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
+    ).value,
+    "draft-only",
+    "closing preserves the unsubmitted draft",
+  );
+  clickButton(target, '.filter-form button[type="submit"]');
+  await settlePromises();
+  assert.equal(harness.requests.length, 2);
+  const appliedUrl = new URL(harness.currentSearchUrl());
+  assert.equal(appliedUrl.searchParams.get("page"), "1");
+  assert.equal(appliedUrl.searchParams.get("page_size"), "25");
+  assert.equal(appliedUrl.searchParams.get("families"), "snap");
+  assert.deepEqual(appliedUrl.searchParams.getAll("artefact_stages"), ["edge"]);
+  assert.deepEqual(appliedUrl.searchParams.getAll("artefacts"), ["draft-only"]);
+  assert.equal(toggle.getAttribute("aria-expanded"), "false");
+  assert.equal(
+    target.ownerDocument.activeElement,
+    toggle,
+    "applying Search restores focus after navigation completes",
+  );
+  await unmountFromDocument(component, target);
+});
+
 void test("filter URL parsing and canonical serialization use repeated exact values", () => {
   assert.ok(harness);
   const parsed = harness.parseSearchFilters(
@@ -824,7 +1068,7 @@ void test("filter URL parsing and canonical serialization use repeated exact val
     ],
   );
   const request = harness.searchFilterRequestParams(parsed.filters);
-  assert.deepEqual(request.getAll("families"), ["snap", "deb"]);
+  assert.deepEqual(request.getAll("families"), ["deb", "snap"]);
   assert.equal(request.get("page"), null);
   assert.equal(request.get("page_size"), null);
 });
@@ -854,28 +1098,169 @@ void test("invalid filter values and unsupported URL keys fail closed", () => {
   );
 });
 
-void test("family URL validation uses the API enum and permits future API values", async () => {
+void test("advanced filter URL codecs preserve false, empty stage, IDs, and Base64 metadata", () => {
   assert.ok(harness);
-  const apiFamilyNames = harness.extractApiFamilyNames({
-    components: {
-      schemas: {
-        FamilyName: { type: "string", enum: ["snap", "future-family"] },
-      },
-    },
+  const category = "device:🌱, category";
+  const value = "arm64, revision: 1 — café";
+  const metadata = `${harness.encodeMetadataPart(category)}:${harness.encodeMetadataPart(value)}`;
+  const params = new URLSearchParams();
+  params.append("artefact_stages", "");
+  params.append("artefact_stages", "edge");
+  params.append("artefact_is_archived", "false");
+  params.append("rerun_is_requested", "true");
+  params.append("execution_is_latest", "false");
+  params.append("test_execution_statuses", "PASSED");
+  params.append("test_execution_statuses", "FAILED");
+  params.append("template_ids", "template,with punctuation");
+  params.append("issues", "11");
+  params.append("issues", "12");
+  params.append("reviewer_ids", "any");
+  params.append("execution_metadata", metadata);
+  const parsed = harness.parseSearchFilters(params);
+  assert.deepEqual(parsed.problems, []);
+  assert.deepEqual(parsed.filters.artefact_stages, ["", "edge"]);
+  assert.equal(parsed.filters.artefact_is_archived, false);
+  assert.equal(parsed.filters.rerun_is_requested, true);
+  assert.equal(parsed.filters.execution_is_latest, false);
+  assert.deepEqual(parsed.filters.test_execution_statuses, [
+    "PASSED",
+    "FAILED",
+  ]);
+  assert.deepEqual(parsed.filters.template_ids, ["template,with punctuation"]);
+  assert.deepEqual(parsed.filters.issues, [11, 12]);
+  assert.equal(parsed.filters.reviewer_ids, "any");
+  assert.deepEqual(parsed.filters.execution_metadata, [
+    { category, values: [value] },
+  ]);
+
+  const serialized = harness.serializeSearchFilters(
+    parsed.filters,
+    new URLSearchParams("page=9&page_size=25"),
+  );
+  assert.equal(serialized.get("page"), "1");
+  assert.equal(serialized.get("page_size"), "25");
+  assert.deepEqual(serialized.getAll("artefact_stages"), ["", "edge"]);
+  assert.equal(serialized.get("artefact_is_archived"), "false");
+  assert.deepEqual(serialized.getAll("issues"), ["11", "12"]);
+  assert.deepEqual(serialized.getAll("reviewer_ids"), ["any"]);
+  assert.deepEqual(serialized.getAll("execution_metadata"), [metadata]);
+});
+
+void test("advanced filters reject malformed booleans, ID sentinels, and metadata pairs", () => {
+  assert.ok(harness);
+  for (const query of [
+    "artefact_is_archived=TRUE",
+    "rerun_is_requested=1",
+    "execution_is_latest=yes",
+    "execution_is_latest=true&execution_is_latest=false",
+    "issues=any&issues=11",
+    "reviewer_ids=none&reviewer_ids=any",
+    "issues=0",
+    "reviewer_ids=-1",
+    "issues=9007199254740992",
+    "reviewer_ids=2147483648",
+    "execution_metadata=not-json",
+    "execution_metadata=YQ==",
+    "execution_metadata=:",
+    `execution_metadata=${harness.encodeMetadataPart("x")}:`,
+    `execution_metadata=${harness.encodeMetadataPart("x")}:${harness.encodeMetadataPart("🌱".repeat(201))}`,
+  ]) {
+    assert.ok(
+      harness.parseSearchFilters(new URLSearchParams(query)).problems.length >
+        0,
+      query,
+    );
+  }
+  assert.deepEqual(
+    harness.parseSearchFilters(new URLSearchParams("artefact_stages="))
+      .problems,
+    [],
+    "an explicitly empty stage is valid and distinct from omitted stage",
+  );
+  assert.deepEqual(
+    harness.parseSearchFilters(new URLSearchParams("artefact_stages=%20%20"))
+      .problems.length > 0,
+    true,
+  );
+});
+
+void test("an unfiltered Search page reuses layout families for draft validation", async () => {
+  assert.ok(harness);
+  const families = [{ name: "snap" }, { name: "future-family" }];
+  /** @type {string[]} */
+  const dependencies = [];
+  const data = await harness.loadTestResultsPage({
+    fetch: () => assert.fail("layout families should be reused"),
+    depends: (...deps) => dependencies.push(...deps),
+    parent: () =>
+      Promise.resolve({
+        artefactFamilies: families,
+        artefactFamiliesUnauthorized: false,
+      }),
   });
-  assert.deepEqual(apiFamilyNames, ["snap", "future-family"]);
+  assert.deepEqual(dependencies, ["app:families"]);
+  assert.deepEqual(data.apiFamilyNames, ["snap", "future-family"]);
+  assert.equal(data.familyNamesError, false);
+
+  harness.resetApi();
+  harness.resetSearchUrl();
+  harness.setHandler((path) => {
+    const params = new URL(path, "http://localhost/").searchParams;
+    return Promise.resolve(
+      makePage([], {
+        limit: Number(params.get("limit")),
+        offset: Number(params.get("offset")),
+        count: 0,
+      }),
+    );
+  });
+  const { component, target } = mountInDocument({
+    artefactFamilies: families,
+    ...data,
+  });
+  await settlePromises();
+
+  openFilterDrawer(target);
+  await settlePromises();
+  const familyInput = target.querySelector('[name="families"]');
+  assert.ok(familyInput);
+  const textarea = /** @type {HTMLTextAreaElement} */ (
+    /** @type {unknown} */ (familyInput)
+  );
+  textarea.value = "future-family";
+  dispatchBrowserEvent(textarea, "input");
+  clickButton(target, '.filter-form button[type="submit"]');
+  await settlePromises();
+
+  const searchRequests = harness.requests.filter(({ path }) =>
+    path.startsWith("test-results/search-page?"),
+  );
+  assert.equal(searchRequests.length, 2);
+  assert.deepEqual(
+    new URL(searchRequests[1].path, "http://localhost/").searchParams.getAll(
+      "families",
+    ),
+    ["future-family"],
+  );
+  await unmountFromDocument(component, target);
+});
+
+void test("family URL validation permits custom families from the API", async () => {
+  assert.ok(harness);
 
   harness.resetApi();
   harness.resetSearchUrl(
-    "http://localhost/test-results?families=future-family",
+    "http://localhost/test-results?families=future-family&execution_is_latest=false&issues=42",
   );
   harness.setHandler((path) => {
     const params = new URL(path, "http://localhost/").searchParams;
     assert.deepEqual(params.getAll("families"), ["future-family"]);
+    assert.equal(params.get("execution_is_latest"), "false");
+    assert.deepEqual(params.getAll("issues"), ["42"]);
     return Promise.resolve(makePage([], { count: 0 }));
   });
   const { component, target } = mountInDocument({
-    apiFamilyNames,
+    apiFamilyNames: ["snap", "future-family"],
     familyNamesError: false,
   });
   await settlePromises();
@@ -891,45 +1276,64 @@ void test("family URL validation uses the API enum and permits future API values
   await unmountFromDocument(component, target);
 });
 
-void test("family schema is fetched from the API OpenAPI document", async () => {
-  assert.ok(harness);
-  /** @type {{url: string; credentials: RequestCredentials | undefined; csrf: string | null}[]} */
-  const requests = [];
-  const familyNames = await harness.fetchApiFamilyNames((input, init = {}) => {
-    if (typeof input !== "string") {
-      throw new TypeError("Expected the API URL to be a string.");
+for (const [
+  description,
+  layoutData,
+] of /** @type {[string, {artefactFamilies: import("../src/lib/types/openapi.ts").FamilyResponse[] | null; artefactFamiliesUnauthorized: boolean}][]} */ ([
+  [
+    "failed to load",
+    { artefactFamilies: null, artefactFamiliesUnauthorized: false },
+  ],
+  [
+    "was unauthorized",
+    { artefactFamilies: [], artefactFamiliesUnauthorized: true },
+  ],
+])) {
+  void test(`Search refetches families when the layout family list ${description}`, async ({
+    mock,
+  }) => {
+    assert.ok(harness);
+    mock.method(console, "error", () => undefined);
+    for (const [
+      response,
+      expected,
+    ] of /** @type {[() => Response, {apiFamilyNames: string[]; familyNamesError: boolean}][]} */ ([
+      [
+        () => Response.json([{ name: "new-family" }]),
+        { apiFamilyNames: ["new-family"], familyNamesError: false },
+      ],
+      [
+        () => new Response(null, { status: 401 }),
+        { apiFamilyNames: [], familyNamesError: true },
+      ],
+      [
+        () => new Response(null, { status: 503 }),
+        { apiFamilyNames: [], familyNamesError: true },
+      ],
+      [
+        () => Response.json([{ name: 1 }]),
+        { apiFamilyNames: [], familyNamesError: true },
+      ],
+    ])) {
+      /** @type {string[]} */
+      const requestedUrls = [];
+      const data = await harness.loadTestResultsPage({
+        fetch: (input) => {
+          requestedUrls.push(
+            input instanceof Request ? input.url : input.toString(),
+          );
+          return Promise.resolve(response());
+        },
+        depends: () => undefined,
+        parent: () => Promise.resolve(layoutData),
+      });
+      assert.deepEqual(requestedUrls, ["http://localhost:30000/v1/families"]);
+      assert.deepEqual(data, expected);
     }
-    const url = new URL(input);
-    requests.push({
-      url: url.href,
-      credentials: init.credentials,
-      csrf: new Headers(init.headers).get("X-CSRF-Token"),
-    });
-    return Promise.resolve(
-      new Response(
-        JSON.stringify({
-          components: {
-            schemas: {
-              FamilyName: { type: "string", enum: ["future-family"] },
-            },
-          },
-        }),
-        { status: 200 },
-      ),
-    );
-  }, "https://api.example");
+  });
+}
 
-  assert.deepEqual(familyNames, ["future-family"]);
-  assert.deepEqual(requests, [
-    {
-      url: "https://api.example/openapi.json",
-      credentials: "include",
-      csrf: "1",
-    },
-  ]);
-});
-
-void test("family URLs fail closed when the API schema cannot be loaded", async () => {
+void test("family URLs fail closed when the API family list cannot be loaded", async () => {
   assert.ok(harness);
   harness.resetApi();
   harness.resetSearchUrl(
@@ -944,12 +1348,170 @@ void test("family URLs fail closed when the API schema cannot be loaded", async 
   assert.equal(harness.requests.length, 0);
   assert.match(
     target.querySelector('[role="alert"]')?.textContent ?? "",
-    /API schema/,
+    /API family list/,
   );
   assert.match(
     target.querySelector('[role="alert"]')?.textContent ?? "",
     /No request was sent/,
   );
+  await unmountFromDocument(component, target);
+});
+
+void test("Retry reloads an unavailable family list", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.invalidations.length = 0;
+  harness.resetSearchUrl(
+    "http://localhost/test-results?families=future-family",
+  );
+  const { component, target } = mountInDocument({
+    apiFamilyNames: [],
+    familyNamesError: true,
+  });
+  await settlePromises();
+
+  clickButton(target, '[role="alert"] .retry-button');
+  await settlePromises();
+  assert.deepEqual(harness.invalidations, ["app:families"]);
+  assert.equal(harness.requests.length, 0);
+  await unmountFromDocument(component, target);
+});
+
+void test("unknown URL families refresh the family list once before being reported", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.invalidations.length = 0;
+  harness.resetSearchUrl("http://localhost/test-results?families=new-family");
+  const { component, target } = mountInDocument({
+    apiFamilyNames: ["snap"],
+    familyNamesError: false,
+  });
+  await settlePromises();
+
+  assert.deepEqual(harness.invalidations, ["app:families"]);
+  assert.equal(harness.requests.length, 0);
+  assert.match(
+    target.querySelector('[role="alert"]')?.textContent ?? "",
+    /unsupported family value “new-family”/,
+  );
+
+  // Revisiting the same unknown value does not refresh again.
+  harness.resetSearchUrl("http://localhost/test-results");
+  await settlePromises();
+  harness.resetSearchUrl("http://localhost/test-results?families=new-family");
+  await settlePromises();
+  assert.deepEqual(harness.invalidations, ["app:families"]);
+  await unmountFromDocument(component, target);
+});
+
+/** @param {{querySelector: (selector: string) => unknown}} target @param {string} value */
+function typeDraftFamily(target, value) {
+  const textarea = /** @type {HTMLTextAreaElement} */ (
+    target.querySelector('[name="families"]')
+  );
+  assert.ok(textarea);
+  textarea.value = value;
+  dispatchBrowserEvent(textarea, "input");
+}
+
+void test("opening the filter drawer refreshes the family list once per opening", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.invalidations.length = 0;
+  harness.resetSearchUrl("http://localhost/test-results");
+  const { component, target } = mountInDocument({ apiFamilyNames: ["snap"] });
+  await settlePromises();
+  assert.deepEqual(harness.invalidations, []);
+  const initialRequests = harness.requests.length;
+
+  openFilterDrawer(target);
+  await settlePromises();
+  assert.deepEqual(harness.invalidations, ["app:families"]);
+
+  typeDraftFamily(target, "new-family");
+  await settlePromises();
+  assert.deepEqual(harness.invalidations, ["app:families"]);
+  const search = /** @type {HTMLButtonElement | null} */ (
+    target.querySelector('.filter-form button[type="submit"]')
+  );
+  assert.equal(search?.disabled, true);
+  assert.equal(harness.requests.length, initialRequests);
+
+  clickButton(target, '[aria-label="Close filters"]');
+  await settlePromises();
+  openFilterDrawer(target);
+  await settlePromises();
+  assert.deepEqual(harness.invalidations, ["app:families", "app:families"]);
+  assert.equal(harness.requests.length, initialRequests);
+  await unmountFromDocument(component, target);
+});
+
+void test("refreshing families keeps the results and an unsubmitted page jump", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.invalidations.length = 0;
+  harness.resetSearchUrl("http://localhost/test-results?page_size=25");
+  harness.setHandler((_path) => {
+    const params = new URL(_path, "http://localhost/").searchParams;
+    const limit = Number(params.get("limit"));
+    const offset = Number(params.get("offset"));
+    return Promise.resolve(
+      makePage(makeRows(57, limit, offset), { limit, offset, count: 57 }),
+    );
+  });
+  const { component, target } = mountInDocument({ apiFamilyNames: ["snap"] });
+  await settlePromises();
+  assert.equal(harness.requests.length, 1);
+
+  const jump = /** @type {HTMLInputElement | null} */ (
+    target.querySelector(".pager-jump-input")
+  );
+  assert.ok(jump);
+  jump.value = "3";
+  dispatchBrowserEvent(jump, "input");
+  await settlePromises();
+
+  openFilterDrawer(target);
+  await settlePromises();
+  assert.deepEqual(harness.invalidations, ["app:families"]);
+  assert.equal(harness.requests.length, 1);
+  assert.equal(
+    target.querySelector(".range")?.textContent.trim(),
+    "Showing 1–25 of 57 results",
+  );
+  assert.equal(jump.value, "3");
+  await unmountFromDocument(component, target);
+});
+
+void test("draft families that cannot be validated offer a family list refresh", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.invalidations.length = 0;
+  harness.resetSearchUrl("http://localhost/test-results");
+  const { component, target } = mountInDocument({
+    apiFamilyNames: [],
+    familyNamesError: true,
+  });
+  await settlePromises();
+  const initialRequests = harness.requests.length;
+  openFilterDrawer(target);
+  await settlePromises();
+  harness.invalidations.length = 0;
+  assert.equal(target.querySelector(".filter-draft-errors"), null);
+
+  typeDraftFamily(target, "snap");
+  await settlePromises();
+  const errors = target.querySelector(".filter-draft-errors");
+  assert.match(errors?.textContent ?? "", /Could not validate family values/);
+  const search = /** @type {HTMLButtonElement | null} */ (
+    target.querySelector('.filter-form button[type="submit"]')
+  );
+  assert.equal(search?.disabled, true);
+
+  clickButton(target, ".filter-draft-errors .retry-button");
+  await settlePromises();
+  assert.deepEqual(harness.invalidations, ["app:families"]);
+  assert.equal(harness.requests.length, initialRequests);
   await unmountFromDocument(component, target);
 });
 
@@ -974,6 +1536,8 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
   assert.deepEqual(firstRequest.searchParams.getAll("families"), ["snap"]);
   assert.deepEqual(firstRequest.searchParams.getAll("artefacts"), ["old"]);
 
+  openFilterDrawer(target);
+  await settlePromises();
   const artefactInput = target.querySelector('[name="artefacts"]');
   assert.ok(artefactInput);
   assert.ok(browserWindow);
@@ -1007,7 +1571,7 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
   const appliedRequest = new URL(harness.requests[1].path, "http://localhost/");
   assert.deepEqual(appliedRequest.searchParams.getAll("artefacts"), ["new"]);
 
-  clickButton(target, '.filter-form button[type="button"]');
+  clickButton(target, ".clear-all-button");
   await settlePromises();
   assert.equal(harness.requests.length, 2, "Clear all only changes the draft");
   assert.equal(
@@ -1070,6 +1634,8 @@ void test("reordering equivalent list filters does not show unapplied changes", 
   await settlePromises();
   assert.equal(harness.requests.length, 1);
 
+  openFilterDrawer(target);
+  await settlePromises();
   const familiesField = target.querySelector('[name="families"]');
   assert.ok(familiesField);
   assert.ok(browserWindow);
@@ -1110,6 +1676,8 @@ void test("filter drafts preserve exact values with commas, whitespace, and line
   await settlePromises();
   assert.equal(harness.requests.length, 1);
 
+  openFilterDrawer(target);
+  await settlePromises();
   const testCaseInput = target.querySelector('[name="test_cases"]');
   assert.ok(testCaseInput);
   assert.ok(browserWindow);
@@ -1197,17 +1765,284 @@ void test("page-size changes preserve applied common filters", async () => {
   );
   await settlePromises();
 
-  assert.equal(harness.requests.length, 2);
+  const searchRequests = harness.requests.filter(({ path }) =>
+    path.startsWith("test-results/search-page?"),
+  );
+  assert.equal(searchRequests.length, 2);
   const url = new URL(harness.currentSearchUrl());
   assert.equal(url.searchParams.get("page"), "1");
   assert.equal(url.searchParams.get("page_size"), "100");
   assert.deepEqual(url.searchParams.getAll("families"), ["deb"]);
   assert.deepEqual(url.searchParams.getAll("artefacts"), ["kernel"]);
-  const request = new URL(harness.requests[1].path, "http://localhost/");
+  const request = new URL(searchRequests[1].path, "http://localhost/");
   assert.deepEqual(request.searchParams.getAll("families"), ["deb"]);
   assert.deepEqual(request.searchParams.getAll("artefacts"), ["kernel"]);
   assert.equal(request.searchParams.get("limit"), "100");
   assert.equal(request.searchParams.get("offset"), "0");
 
+  await unmountFromDocument(component, target);
+});
+
+void test("advanced controls apply canonical filters, empty stage, and page-size preservation", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetSearchUrl("http://localhost/test-results?page=4&page_size=25");
+  harness.setHandler((path) => {
+    if (!path.startsWith("test-results/search-page?"))
+      return Promise.resolve(null);
+    const params = new URL(path, "http://localhost/").searchParams;
+    return Promise.resolve(
+      makePage([], {
+        limit: Number(params.get("limit")),
+        offset: Number(params.get("offset")),
+        count: 100,
+      }),
+    );
+  });
+  const { component, target } = mountInDocument({
+    artefactFamilies: null,
+  });
+  await settlePromises();
+  assert.equal(
+    harness.requests.filter(({ path }) =>
+      path.startsWith("test-results/search-page?"),
+    ).length,
+    1,
+  );
+
+  openFilterDrawer(target);
+  await settlePromises();
+  assert.ok(browserWindow);
+  const stage = target.querySelector('[name="artefact_stages"][value=""]');
+  assert.ok(stage);
+  const stageInput = /** @type {HTMLInputElement} */ (
+    /** @type {unknown} */ (stage)
+  );
+  stageInput.checked = true;
+  dispatchBrowserEvent(stageInput, "change");
+  await settlePromises();
+  const stageEntry = target.querySelector("#filter-stage-entry");
+  assert.ok(
+    stageEntry,
+    "exact stage entry remains available without family configuration",
+  );
+  /** @type {HTMLInputElement} */ (/** @type {unknown} */ (stageEntry)).value =
+    "custom-stage";
+  dispatchBrowserEvent(stageEntry, "input");
+  await settlePromises();
+  clickButton(target, '.advanced-control button[type="button"]');
+
+  const archived = target.querySelector('[name="artefact_is_archived"]');
+  assert.ok(archived);
+  const archivedSelect = /** @type {HTMLSelectElement} */ (
+    /** @type {unknown} */ (archived)
+  );
+  archivedSelect.value = "false";
+  dispatchBrowserEvent(archivedSelect, "change");
+
+  const executionStatus = target.querySelector(
+    '[name="test_execution_statuses"][value="PASSED"]',
+  );
+  assert.ok(executionStatus);
+  const statusInput = /** @type {HTMLInputElement} */ (
+    /** @type {unknown} */ (executionStatus)
+  );
+  statusInput.checked = true;
+  dispatchBrowserEvent(statusInput, "change");
+
+  for (const [name, value] of [
+    ["rerun_is_requested", "true"],
+    ["execution_is_latest", "false"],
+  ]) {
+    const select = target.querySelector(`[name="${name}"]`);
+    assert.ok(select);
+    const input = /** @type {HTMLSelectElement} */ (
+      /** @type {unknown} */ (select)
+    );
+    input.value = value;
+    dispatchBrowserEvent(input, "change");
+  }
+
+  const template = target.querySelector('[name="template_ids"]');
+  assert.ok(template);
+  const templateInput = /** @type {HTMLTextAreaElement} */ (
+    /** @type {unknown} */ (template)
+  );
+  templateInput.value = "template-42";
+  dispatchBrowserEvent(templateInput, "input");
+
+  const issueAny = target.querySelector('[name="issues-mode"][value="any"]');
+  assert.ok(issueAny);
+  /** @type {HTMLInputElement} */ (/** @type {unknown} */ (issueAny)).click();
+  const reviewerInput = target.querySelector(
+    '[data-suggestion-field="reviewer_ids"] input',
+  );
+  assert.ok(reviewerInput);
+  /** @type {HTMLInputElement} */ (
+    /** @type {unknown} */ (reviewerInput)
+  ).value = "42";
+  dispatchBrowserEvent(reviewerInput, "input");
+  await settlePromises();
+  clickButton(target, '[data-suggestion-field="reviewer_ids"] button');
+
+  for (const [name, value] of [
+    ["metadata-category", "os"],
+    ["metadata-value", "Ubuntu"],
+  ]) {
+    const input = target.querySelector(`[name="${name}"]`);
+    assert.ok(input);
+    /** @type {HTMLInputElement} */ (/** @type {unknown} */ (input)).value =
+      value;
+    dispatchBrowserEvent(input, "input");
+  }
+  await settlePromises();
+  clickButton(target, '.metadata-control button[type="button"]');
+  clickButton(target, '.filter-form button[type="submit"]');
+  await settlePromises();
+
+  const searchRequests = harness.requests.filter(({ path }) =>
+    path.startsWith("test-results/search-page?"),
+  );
+  assert.equal(searchRequests.length, 2);
+  const url = new URL(harness.currentSearchUrl());
+  assert.equal(url.searchParams.get("page"), "1");
+  assert.equal(url.searchParams.get("page_size"), "25");
+  assert.deepEqual(url.searchParams.getAll("artefact_stages"), [
+    "",
+    "custom-stage",
+  ]);
+  assert.equal(url.searchParams.get("artefact_is_archived"), "false");
+  assert.deepEqual(url.searchParams.getAll("test_execution_statuses"), [
+    "PASSED",
+  ]);
+  assert.equal(url.searchParams.get("rerun_is_requested"), "true");
+  assert.equal(url.searchParams.get("execution_is_latest"), "false");
+  assert.deepEqual(url.searchParams.getAll("template_ids"), ["template-42"]);
+  assert.deepEqual(url.searchParams.getAll("issues"), ["any"]);
+  assert.deepEqual(url.searchParams.getAll("reviewer_ids"), ["42"]);
+  const metadata = url.searchParams.get("execution_metadata");
+  assert.equal(
+    metadata,
+    `${harness.encodeMetadataPart("os")}:${harness.encodeMetadataPart("Ubuntu")}`,
+  );
+  const request = new URL(searchRequests[1].path, "http://localhost/");
+  assert.deepEqual(request.searchParams.getAll("artefact_stages"), [
+    "",
+    "custom-stage",
+  ]);
+  assert.equal(request.searchParams.get("artefact_is_archived"), "false");
+  assert.equal(request.searchParams.get("reviewer_ids"), "42");
+  assert.equal(target.querySelector('[role="alert"]'), null);
+  await unmountFromDocument(component, target);
+});
+
+void test("failed suggestions do not prevent exact filter editing and applying", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetSearchUrl();
+  harness.setHandler((path) => {
+    if (path.startsWith("test-results/search-page?")) {
+      return Promise.resolve(makePage([], { count: 0 }));
+    }
+    return Promise.reject(new Error("suggestion service unavailable"));
+  });
+  const { component, target } = mountInDocument();
+  await settlePromises();
+
+  openFilterDrawer(target);
+  await settlePromises();
+  assert.ok(browserWindow);
+  const suggestionInput = target.querySelector(
+    '[data-suggestion-field="artefacts"] input',
+  );
+  assert.ok(suggestionInput);
+  const query = /** @type {HTMLInputElement} */ (
+    /** @type {unknown} */ (suggestionInput)
+  );
+  query.value = "kernels";
+  dispatchBrowserEvent(query, "input");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  await settlePromises();
+  assert.match(target.textContent, /Suggestions unavailable/);
+
+  const exact = target.querySelector('[name="artefacts"]');
+  assert.ok(exact);
+  const textarea = /** @type {HTMLTextAreaElement} */ (
+    /** @type {unknown} */ (exact)
+  );
+  textarea.value = "exact artefact name";
+  dispatchBrowserEvent(textarea, "input");
+  clickButton(target, '.filter-form button[type="submit"]');
+  await settlePromises();
+
+  assert.deepEqual(
+    new URL(harness.currentSearchUrl()).searchParams.getAll("artefacts"),
+    ["exact artefact name"],
+  );
+  const searchRequest = harness.requests
+    .filter(({ path }) => path.startsWith("test-results/search-page?"))
+    .at(-1);
+  assert.ok(searchRequest);
+  assert.deepEqual(
+    new URL(searchRequest.path, "http://localhost/").searchParams.getAll(
+      "artefacts",
+    ),
+    ["exact artefact name"],
+  );
+  await unmountFromDocument(component, target);
+});
+
+void test("editing another field preserves malformed advanced URL conditions until Clear all", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetSearchUrl(
+    "http://localhost/test-results?page=3&page_size=25&issues=any&issues=1&artefacts=old",
+  );
+  harness.setHandler(() => Promise.resolve(makePage([], { count: 0 })));
+  const { component, target } = mountInDocument();
+  await settlePromises();
+  const requests = harness.requests;
+  const searchRequests = () =>
+    requests.filter(({ path }) => path.startsWith("test-results/search-page?"));
+  assert.equal(searchRequests().length, 0);
+  assert.match(target.textContent, /any\/none must be the sole value/);
+
+  openFilterDrawer(target);
+  await settlePromises();
+  assert.match(
+    target.querySelector("dialog [role=alert]")?.textContent ?? "",
+    /any\/none must be the sole value/,
+  );
+  const otherFilter = target.querySelector('[name="test_plans"]');
+  assert.ok(otherFilter);
+  assert.ok(browserWindow);
+  const field = /** @type {HTMLTextAreaElement} */ (
+    /** @type {unknown} */ (otherFilter)
+  );
+  field.value = "new plan";
+  dispatchBrowserEvent(field, "input");
+  clickButton(target, '.filter-form button[type="submit"]');
+  await settlePromises();
+  assert.equal(
+    searchRequests().length,
+    0,
+    "an unrelated edit must not erase the invalid issue condition",
+  );
+  assert.match(harness.currentSearchUrl(), /issues=any&issues=1/);
+
+  clickButton(target, ".clear-all-button");
+  await settlePromises();
+  clickButton(target, '.filter-form button[type="submit"]');
+  await settlePromises();
+  assert.equal(
+    searchRequests().length,
+    1,
+    JSON.stringify(searchRequests().map(({ path }) => path)),
+  );
+  const cleared = new URL(harness.currentSearchUrl());
+  assert.equal(cleared.searchParams.has("issues"), false);
+  assert.equal(cleared.searchParams.has("artefacts"), false);
+  assert.deepEqual(cleared.searchParams.getAll("test_plans"), []);
+  assert.equal(cleared.searchParams.get("page_size"), "25");
   await unmountFromDocument(component, target);
 });
