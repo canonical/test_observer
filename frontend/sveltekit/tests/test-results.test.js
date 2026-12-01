@@ -165,7 +165,7 @@ function makeRow(id, name) {
   return {
     test_result: {
       id,
-      created_at: "2026-01-02T03:04:05Z",
+      created_at: "2026-01-02T03:04:05+02:00",
       name,
       category: `category-${id}`,
       status: "PASSED",
@@ -413,6 +413,7 @@ void test("loads the first server page and preserves server row order", async ()
   const resultRows = [...target.querySelectorAll("tbody tr.sv-grid-row")];
   assert.equal(resultRows.length, 2);
   assert.match(resultRows[0].textContent, /server-newest/);
+  assert.match(resultRows[0].textContent, /2026-01-02 01:04:05/);
   assert.match(resultRows[1].textContent, /server-next/);
   const headers = [...target.querySelectorAll("thead th")].map((cell) =>
     cell.textContent.trim(),

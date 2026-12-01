@@ -144,7 +144,7 @@ void test("navigation makes only the page inert and keeps status and shell contr
     assert.ok(main && page && action && sidebar);
     const searchLink = sidebar.querySelector('a[href="/test-results"]');
     assert.ok(searchLink);
-    assert.equal(searchLink.textContent.trim(), "Search Results (WIP)");
+    assert.equal(searchLink.textContent.trim(), "Search Results");
     assert.equal(main.getAttribute("aria-busy"), "false");
     assert.equal(page.hasAttribute("inert"), false);
     assert.equal(target.querySelector(".loading-overlay"), null);

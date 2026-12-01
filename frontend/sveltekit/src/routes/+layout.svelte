@@ -95,7 +95,7 @@
 
     <SideNavigation.NavigationItem href={resolve('test-results')} selected={pathname.startsWith(resolve('test-results'))}>
       {#snippet icon()}<SearchIcon />{/snippet}
-      Search Results (WIP)
+      Search Results
     </SideNavigation.NavigationItem>
 
     <SideNavigation.NavigationItem href={resolve('/issues')} selected={pathname.startsWith(resolve('/issues'))}>

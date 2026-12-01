@@ -515,7 +515,16 @@
       id: "created",
       header: "Created",
       field: "createdAt",
-      cell: ({ row }) => new Date(row.original.createdAt).toLocaleString(),
+      cell: ({ row }) => {
+        const timestamp = row.original.createdAt;
+        const date = new Date(timestamp);
+        return Number.isNaN(date.getTime())
+          ? timestamp
+          : date
+              .toISOString()
+              .replace("T", " ")
+              .replace(/\.\d{3}Z$/, "");
+      },
     },
     {
       id: "artefact",
