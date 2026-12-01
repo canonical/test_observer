@@ -86,6 +86,7 @@
   } from "$lib/searchPagination";
   import { searchRunPath } from "$lib/searchRunPath";
   import { FAMILIES_DEPENDENCY } from "$lib/familiesApi";
+  import { familyNavLabel } from "$lib/families";
 
   const optionalColumns = {
     family: "Family",
@@ -333,7 +334,9 @@
   // Refreshing families hands the page new data objects even when the list is
   // unchanged; derive by value so that doesn't rerun the results request.
   const familyNamesKey = $derived(
-    data.familyNamesError ? null : JSON.stringify([...data.apiFamilyNames].sort()),
+    data.familyNamesError
+      ? null
+      : JSON.stringify([...data.apiFamilyNames].sort()),
   );
   const validatedFamilyNames = $derived<string[] | undefined>(
     familyNamesKey === null ? undefined : JSON.parse(familyNamesKey),
@@ -363,9 +366,9 @@
     return filters;
   });
   const stageOptions = $derived(
-    [
-      ...new Set(["", ...draftAdvanced.artefact_stages]),
-    ].sort((left, right) => left.localeCompare(right)),
+    [...new Set(["", ...draftAdvanced.artefact_stages])].sort((left, right) =>
+      left.localeCompare(right),
+    ),
   );
   const familyOptions = $derived([
     ...new Set([...data.apiFamilyNames, ...draftFilters.families]),
@@ -902,10 +905,10 @@
   }
 
   function familyLabel(value: string) {
-    const name = data.artefactFamilies.find(
-      (family) => family.api_name === value,
-    )?.name;
-    return name ? name.charAt(0).toUpperCase() + name.slice(1) : value;
+    const family = data.artefactFamilies?.find(
+      (family) => family.name === value,
+    );
+    return family ? familyNavLabel(family) : value;
   }
 
   function toggleStage(stage: string, checked: boolean) {
@@ -1032,10 +1035,11 @@
   ) {
     const generation = ++filterDrawerFocusGeneration;
     filterDrawerTrigger = trigger;
+    const opening = !filterDrawerOpen;
     filterDrawerOpen = true;
     // Draft families are validated against the cached list, so refresh it
     // once per opening to accept families created since it was loaded.
-    void refreshFamilies();
+    if (opening) void refreshFamilies();
     await tick();
     if (!filterDrawerOpen || generation !== filterDrawerFocusGeneration) return;
 
@@ -1147,6 +1151,12 @@
     <legend class="filter-heading">{choiceLabels[key]}</legend>
     {#if key === "families" && data.familyNamesError}
       <p class="filter-hint">Could not load the available families.</p>
+      <Button
+        type="button"
+        density="dense"
+        disabled={familyRefreshPending}
+        onclick={refreshFamilies}>Retry family list</Button
+      >
     {/if}
     <div class="choice-list">
       {#each options as option (option)}

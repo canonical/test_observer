@@ -591,7 +591,7 @@ void test("Details fetches on demand and renders complete text without breaking 
     dialog
       .querySelector('a[aria-label="View Run for details-case"]')
       ?.getAttribute("href"),
-    "/custom/base/configured-route/205?testExecutionId=105&testResultId=5",
+    "/custom/base/family/snap/205?testExecutionId=105&testResultId=5",
   );
   assert.equal(dialog.querySelector("script"), null);
   assert.equal(dialog.querySelector("pre")?.textContent, log);
@@ -1748,16 +1748,6 @@ void test("unknown URL families refresh the family list once before being report
   await unmountFromDocument(component, target);
 });
 
-/** @param {{querySelector: (selector: string) => unknown}} target @param {string} value */
-function typeDraftFamily(target, value) {
-  const textarea = /** @type {HTMLTextAreaElement} */ (
-    target.querySelector('[name="families"]')
-  );
-  assert.ok(textarea);
-  textarea.value = value;
-  dispatchBrowserEvent(textarea, "input");
-}
-
 void test("opening the filter drawer refreshes the family list once per opening", async () => {
   assert.ok(harness);
   harness.resetApi();
@@ -1772,13 +1762,13 @@ void test("opening the filter drawer refreshes the family list once per opening"
   await settlePromises();
   assert.deepEqual(harness.invalidations, ["app:families"]);
 
-  typeDraftFamily(target, "new-family");
+  assert.equal(
+    target.querySelector('[name="families"][value="new-family"]'),
+    null,
+  );
+  clickButton(target, '[name="families"][value="snap"]');
   await settlePromises();
   assert.deepEqual(harness.invalidations, ["app:families"]);
-  const search = /** @type {HTMLButtonElement | null} */ (
-    target.querySelector('.filter-form button[type="submit"]')
-  );
-  assert.equal(search?.disabled, true);
   assert.equal(harness.requests.length, initialRequests);
 
   clickButton(target, '[aria-label="Close filters"]');
@@ -1821,13 +1811,13 @@ void test("refreshing families keeps the results and an unsubmitted page jump", 
   assert.equal(harness.requests.length, 1);
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 1–25 of 57 results",
+    "Showing 1–25 of 57 results · Ordered newest first",
   );
   assert.equal(jump.value, "3");
   await unmountFromDocument(component, target);
 });
 
-void test("draft families that cannot be validated offer a family list refresh", async () => {
+void test("unavailable family choices can be refreshed without blocking unfiltered Search", async () => {
   assert.ok(harness);
   harness.resetApi();
   harness.invalidations.length = 0;
@@ -1843,16 +1833,18 @@ void test("draft families that cannot be validated offer a family list refresh",
   harness.invalidations.length = 0;
   assert.equal(target.querySelector(".filter-draft-errors"), null);
 
-  typeDraftFamily(target, "snap");
-  await settlePromises();
-  const errors = target.querySelector(".filter-draft-errors");
-  assert.match(errors?.textContent ?? "", /Could not validate family values/);
-  const search = /** @type {HTMLButtonElement | null} */ (
-    target.querySelector('.filter-form button[type="submit"]')
+  const familyGroup = '[data-search-filter-key="families"]';
+  assert.match(
+    target.querySelector(familyGroup)?.textContent ?? "",
+    /Could not load the available families/,
   );
-  assert.equal(search?.disabled, true);
+  assert.equal(target.querySelector('[name="families"]'), null);
+  const search = /** @type {HTMLButtonElement | null} */ (
+    target.querySelector('.filter-actions button[type="submit"]')
+  );
+  assert.equal(search?.disabled, false);
 
-  clickButton(target, ".filter-draft-errors .retry-button");
+  clickButton(target, `${familyGroup} button`);
   await settlePromises();
   assert.deepEqual(harness.invalidations, ["app:families"]);
   assert.equal(harness.requests.length, initialRequests);
