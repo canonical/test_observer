@@ -4,13 +4,13 @@
   export interface SearchGridValues {
     heading: string;
     noun: string;
-    items: { label: string; detail?: string }[];
-    metadata: boolean;
+    items: { label: string; detail?: string; href?: string }[];
+    headers: [string, string];
   }
 </script>
 
 <script lang="ts">
-  import { Button, Modal } from "@canonical/svelte-ds-app-launchpad";
+  import { Button, Link, Modal } from "@canonical/svelte-ds-app-launchpad";
 
   let {
     values,
@@ -48,28 +48,25 @@
         tabindex={0}
       >
         {#if values}
-          {#if values.metadata}
-            <table aria-labelledby={`${id}-heading`}>
-              <thead
-                ><tr><th scope="col">Category</th><th scope="col">Value</th></tr
-                ></thead
+          <table aria-labelledby={`${id}-heading`}>
+            <thead>
+              <tr
+                ><th scope="col">{values.headers[0]}</th><th scope="col"
+                  >{values.headers[1]}</th
+                ></tr
               >
-              <tbody>
-                {#each values.items as { label, detail }, index (index)}
-                  <tr><th scope="row">{label}</th><td>{detail}</td></tr>
-                {/each}
-              </tbody>
-            </table>
-          {:else}
-            <ul>
-              {#each values.items as { label, detail }, index (index)}
-                <li>
-                  <strong>{label}</strong>{#if detail}
-                    <span>{detail}</span>{/if}
-                </li>
+            </thead>
+            <tbody>
+              {#each values.items as { label, detail, href }, index (index)}
+                <tr>
+                  <th scope="row">
+                    {#if href}<Link {href}>{label}</Link>{:else}{label}{/if}
+                  </th>
+                  <td>{detail ?? ""}</td>
+                </tr>
               {/each}
-            </ul>
-          {/if}
+            </tbody>
+          </table>
         {/if}
       </Modal.Content.Body>
       <Modal.Content.Footer>
@@ -118,15 +115,6 @@
 
   h2 {
     margin: 0;
-  }
-
-  ul {
-    margin: 0;
-    padding-inline-start: 1.25rem;
-  }
-
-  li + li {
-    margin-top: 0.5rem;
   }
 
   table {

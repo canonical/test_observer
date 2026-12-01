@@ -157,8 +157,7 @@
   });
 
   function clearGridPersistence() {
-    // Paging temporarily unmounts the grid. Keep visibility within this page,
-    // independently of the session-persisted column widths.
+    // Keep an in-memory fallback for grid remounts if storage is blocked.
     if (gridApi) hiddenColumns = gridApi.getState().hiddenColumns;
     saveCurrentView?.();
     saveCurrentView = null;
@@ -187,7 +186,19 @@
     // Keep fitColumns' effective widths out of autosaved state; only the
     // explicit widths reported by user resize actions belong in this view.
     resizeWidthPersistence = createUserResizeViewHost(ready);
-    const viewHost = resizeWidthPersistence.host;
+    const widthHost = resizeWidthPersistence.host;
+    const viewHost: typeof widthHost = {
+      getState: widthHost.getState,
+      setState({ hiddenColumns: storedHiddenColumns, ...state }) {
+        widthHost.setState(state);
+        if (storedHiddenColumns) {
+          const hidden = new Set(storedHiddenColumns);
+          for (const { id } of ready.getColumns()) {
+            ready.setColumnVisible(id, !hidden.has(id));
+          }
+        }
+      },
+    };
     const views = createNamedViews(viewHost, {
       storage: searchGridViewStorage(),
     });
@@ -643,6 +654,7 @@
         ? row.issues.map(({ id, key, title }) => ({
             label: key ? `#${id} · ${key}` : `#${id}`,
             detail: title,
+            href: `${searchBasePath}/issues/${id}`,
           }))
         : field === "reviewers"
           ? row.reviewers.map(({ id, name, launchpad_handle }) => ({
@@ -664,7 +676,12 @@
         heading: optionalColumns[field],
         noun: valueNouns[field],
         items,
-        metadata: field === "executionMetadata",
+        headers:
+          field === "executionMetadata"
+            ? ["Category", "Value"]
+            : field === "issues"
+              ? ["Issue", "Title"]
+              : ["Reviewer", "Launchpad handle"],
       },
     };
   }
@@ -1378,6 +1395,8 @@
 {/snippet}
 
 <svelte:head><title>Search | Test Observer</title></svelte:head>
+
+<svelte:window onpagehide={() => saveCurrentView?.()} />
 
 <div class="search-loading-status" role="status" aria-live="polite">
   {isLoading ? "Loading test results…" : ""}

@@ -370,7 +370,7 @@ export function familyViewStorage(family: string): ViewStorage {
 
 /**
  * Per-session storage for the Search grid's autosaved layout. Its separate
- * namespace keeps Search widths independent from each family dashboard.
+ * namespace keeps Search column preferences independent of family dashboards.
  */
 function sparseWidths(value: unknown): Record<string, number> {
   if (!isRecord(value)) return {};
@@ -386,9 +386,15 @@ function sparseWidths(value: unknown): Record<string, number> {
 function searchSavedViews(views: SavedView[]): SavedView[] {
   return views.map((view) => ({
     ...view,
-    // Search only persists widths; filters, visibility, ordering and other
-    // grid state remain transient and are never restored from this store.
-    state: { columnWidths: sparseWidths(view.state.columnWidths) },
+    state: {
+      columnWidths: sparseWidths(view.state.columnWidths),
+      // Older snapshots only hold widths. An absent value must not be treated
+      // as an empty list: an empty list explicitly shows every column.
+      ...(Array.isArray(view.state.hiddenColumns) &&
+      view.state.hiddenColumns.every((id) => typeof id === "string")
+        ? { hiddenColumns: view.state.hiddenColumns }
+        : {}),
+    },
   }));
 }
 

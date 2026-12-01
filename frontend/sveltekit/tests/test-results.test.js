@@ -587,6 +587,26 @@ void test("optional value columns open a local dialog and restore focus", async 
       );
       assert.ok(dialog);
       assert.match(dialog.textContent, content);
+      if (field === "issues") {
+        assert.equal(
+          dialog.querySelector('th[scope="row"] a')?.getAttribute("href"),
+          "/custom/base/issues/7",
+        );
+        assert.equal(
+          dialog.querySelector("tbody td")?.textContent.trim(),
+          "Attachment",
+        );
+      }
+      if (field === "reviewers") {
+        assert.equal(
+          dialog.querySelector('th[scope="row"]')?.textContent.trim(),
+          "Reviewer",
+        );
+        assert.equal(
+          dialog.querySelector("tbody td")?.textContent.trim(),
+          "@user",
+        );
+      }
       if (field === "executionMetadata")
         assert.equal(dialog.querySelectorAll("tbody tr").length, 2);
       const close = [...dialog.querySelectorAll("button")].find(

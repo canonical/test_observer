@@ -310,7 +310,7 @@ void test("Search grid autosaves sparse resize overrides to isolated session sto
     const freshView = freshViews.find((view) => view.name === autosaveSlot);
     assert.ok(freshView);
     assert.deepEqual(freshView.state.columnWidths, {});
-    assert.deepEqual(Object.keys(freshView.state), ["columnWidths"]);
+    assert.deepEqual(freshView.state, { columnWidths: {}, hiddenColumns: [] });
 
     // SvGrid's public resize callback records only the explicitly dragged
     // column; autosave persists that sparse map to Search's dedicated key.
@@ -332,7 +332,10 @@ void test("Search grid autosaves sparse resize overrides to isolated session sto
     const savedView = savedViews.find((view) => view.name === autosaveSlot);
     assert.ok(savedView);
     assert.deepEqual(savedView.state.columnWidths, { name: 240 });
-    assert.deepEqual(Object.keys(savedView.state), ["columnWidths"]);
+    assert.deepEqual(savedView.state, {
+      columnWidths: { name: 240 },
+      hiddenColumns: [],
+    });
     assert.equal(
       sessionStorage.getItem("test-observer-grid-view:snaps"),
       familySnapshot,
