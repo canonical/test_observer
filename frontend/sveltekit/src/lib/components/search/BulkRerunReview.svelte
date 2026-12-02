@@ -415,9 +415,8 @@
       </Modal.Content.Header>
       <Modal.Content.Body class="bulk-rerun-body">
         <p>
-          Rerun requests operate on whole build / environment / test plan
-          groups, not individual test results. Multiple executions can belong to
-          the same group, so the number of requests may be smaller.
+          Rerun requests affect whole build, environment and test plan groups,
+          not individual results.
         </p>
         {#if target?.kind === "explicit"}
           <p>
@@ -425,18 +424,9 @@
               >{target.resultIds.length} selected test results → {ids?.ok
                 ? ids.value.length
                 : "unknown"} unique executions</strong
-            >, including selections on other pages. Actual request groups may be
-            fewer.
+            >
           </p>
-          <p>Result IDs: {target.resultIds.join(", ")}</p>
-          {#if ids?.ok}<p>
-              Execution IDs: {ids.value.join(", ")}
-            </p>{:else if ids}<p role="alert">{ids.reason}</p>{/if}
-          <p>
-            The server cannot combine exact execution IDs with latest, archive
-            or existing-request eligibility guards. To apply those guards, use
-            an all-matches query instead.
-          </p>
+          {#if ids && !ids.ok}<p role="alert">{ids.reason}</p>{/if}
           <label class="option"
             ><Checkbox
               bind:checked={exact}
@@ -445,20 +435,20 @@
             />Use these exact execution groups</label
           >
           <p>
-            This opt-in sends execution IDs only, with no filters or eligibility
-            guards. It includes older executions and archived artefacts. {operation ===
+            Exact selection can include older executions and archived artefacts. {operation ===
             "create"
-              ? "Creation may update the priority of existing requests in these groups, not just create missing requests."
-              : "Deletion removes requests for these whole groups, including groups identified by older executions."}
+              ? "It can also update the priority of existing requests."
+              : ""}
           </p>
+          <details>
+            <summary>Show scope details</summary>
+            <p>Result IDs: {target.resultIds.join(", ")}</p>
+            {#if ids?.ok}<p>Execution IDs: {ids.value.join(", ")}</p>{/if}
+            <p>
+              Use an all-matches selection to apply rerun eligibility filters.
+            </p>
+          </details>
         {:else if target?.kind === "query"}
-          <h3>Frozen applied query</h3>
-          <dl>
-            {#each Object.entries(target.filters) as [name, value] (name)}<dt>
-                {name}
-              </dt>
-              <dd>{JSON.stringify(value)}</dd>{/each}
-          </dl>
           <label class="option"
             ><Checkbox
               bind:checked={onlyLatest}
@@ -474,20 +464,11 @@
             />Exclude archived artefacts</label
           >
           <p>
-            These options intersect the applied query; unchecking them preserves
-            its constraints. {operation === "create"
-              ? "Only results without a requested rerun are eligible."
-              : "Only results with a requested rerun are eligible."} Contradictory
-            conditions never override the applied query.
+            These options narrow the applied filters, not grid filters. {operation ===
+            "create"
+              ? "Only results without a rerun request qualify."
+              : "Only results with a rerun request qualify."}
           </p>
-          {#if plan?.ok}<h3>Effective result conditions</h3>
-            <dl>
-              {#each Object.entries(plan.value.payload.test_results_filters ?? {}) as [name, value] (name)}<dt
-                >
-                  {name}
-                </dt>
-                <dd>{JSON.stringify(value)}</dd>{/each}
-            </dl>{/if}
           {#if preview.error}<p role="alert">
               {preview.error}
             </p>{:else if plan?.ok && count === null && !terminal && !invalidated}<p
@@ -495,8 +476,7 @@
             >
               Counting matching test results…
             </p>{:else if count !== null}<p role="status">
-              Matches {count} test results; rerun requests are grouped, so the count
-              may differ.
+              Matches {count} test results now; request counts may differ.
               {#if matchingResultsUrl}
                 <Link
                   href={matchingResultsUrl}
@@ -508,12 +488,25 @@
                 >
               {/if}
             </p>{/if}
+          <details>
+            <summary>Show scope details</summary>
+            <h3>Applied filters</h3>
+            <dl>
+              {#each Object.entries(target.filters) as [name, value] (name)}<dt>
+                  {name}
+                </dt>
+                <dd>{JSON.stringify(value)}</dd>{/each}
+            </dl>
+            {#if plan?.ok}<h3>Effective filters</h3>
+              <dl>
+                {#each Object.entries(plan.value.payload.test_results_filters ?? {}) as [name, value] (name)}<dt
+                  >
+                    {name}
+                  </dt>
+                  <dd>{JSON.stringify(value)}</dd>{/each}
+              </dl>{/if}
+          </details>
         {/if}
-        <p>
-          This review excludes local grid filters, view and pagination. Counts
-          are previews, not snapshots or changed counts; the server evaluates
-          query conditions when submitted.
-        </p>
         {#if operation === "create"}
           <label class="priority"
             >Priority<TextInput
@@ -528,8 +521,8 @@
             /></label
           >
           <p>
-            Higher priority requests are listed first; this is not a scheduling
-            guarantee. Use an integer from -1000000 to 1000000.
+            Use a whole number from −1,000,000 to 1,000,000. Higher priorities
+            are listed first.
           </p>
         {/if}
         {#if plan && !plan.ok}<p role="alert">{plan.reason}</p>{/if}
@@ -630,6 +623,9 @@
   }
   h3 {
     font-size: 1rem;
+  }
+  summary {
+    cursor: pointer;
   }
   dt {
     font-weight: 550;

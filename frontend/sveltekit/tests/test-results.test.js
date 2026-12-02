@@ -3645,6 +3645,12 @@ void test("selection spans server pages, header is tri-state, and reapply and Cl
   try {
     await settlePromises();
     assert.equal(bulkButton(target, "Bulk actions").disabled, true);
+    const toolbar = target.querySelector('[aria-label="Results actions"]');
+    assert.ok(toolbar);
+    assert.ok(toolbar.contains(bulkButton(target, "Bulk actions")));
+    assert.ok(toolbar.contains(bulkButton(target, "Create Attachment Rule…")));
+    assert.doesNotMatch(toolbar.textContent, /0 selected|Persistent rule/);
+    assert.ok(target.querySelector(".page-title + .applied-filters"));
     const header = () =>
       target
         .querySelector('[aria-label="Select all rows"]')
@@ -3767,8 +3773,16 @@ void test("attach sends cross-page result IDs and refreshes the current page wit
     const grid = target.querySelector(".sv-grid-root");
     const applied = harness.currentSearchUrl();
     await openBulkMenu(target);
+    assert.equal(target.querySelector(".bulk-actions-menu p"), null);
     bulkButton(target, "Attach Issue…").click();
     await settlePromises();
+    const review = target.querySelector("dialog.bulk-issue-review[open]");
+    assert.match(review?.textContent ?? "", /2 selected test results/);
+    const scope = review?.querySelector("details");
+    assert.ok(scope);
+    assert.ok(scope.querySelector("summary"));
+    assert.equal(scope.hasAttribute("open"), false);
+    assert.match(scope.textContent, /Result IDs: 3, 28/);
     await chooseIssue42(target);
     bulkButton(target, "Attach issue").click();
     await settlePromises();
@@ -3824,6 +3838,11 @@ void test("attachment rule on a compatible zero-result applied query persists in
     const rule = bulkButton(target, "Create Attachment Rule…");
     rule.click();
     await settlePromises();
+    assert.match(
+      target.querySelector("dialog.attachment-rule-review[open]")
+        ?.textContent ?? "",
+      /also matches future results/,
+    );
     await chooseIssue42(target);
     bulkButton(target, "Create enabled rule").click();
     await settlePromises();

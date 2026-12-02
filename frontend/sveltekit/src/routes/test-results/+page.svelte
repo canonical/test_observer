@@ -1525,6 +1525,14 @@
 >
   <h1 id="page-title" class="page-title">Search</h1>
 
+  {#if !isInvalid}
+    <AppliedSearchFilterChips
+      filters={appliedFilters}
+      {familyLabel}
+      onselect={openFilterForFilter}
+    />
+  {/if}
+
   <div class="filter-toolbar" role="group" aria-label="Test result filters">
     <Button
       density="dense"
@@ -1560,80 +1568,81 @@
     </form>
   </div>
 
-  {#if !isInvalid}
-    <AppliedSearchFilterChips
-      filters={appliedFilters}
-      {familyLabel}
-      onselect={openFilterForFilter}
-    />
-  {/if}
-
-  <div class="rule-actions">
-    <CreateAttachmentRule
-      scope={ruleScope}
-      reviewKey={datasetKey}
-      origin={page.url.origin}
-      base={searchBasePath}
-      {loginUrl}
-      blocked={selectionReview || selectionBusy}
-      beforeOpen={prepareReview}
-      onbusy={(value) => {
-        ruleBusy = value;
-      }}
-      onreview={(value) => {
-        ruleReview = value;
-      }}
-      oncomplete={(message) => {
-        bulkMessage = message;
-      }}
-    />
-  </div>
-
-  <div class="selection-actions" role="group" aria-label="Result selection">
-    <BulkIssueActions
-      scope={bulkScope}
-      reviewKey={bulkReviewKey}
-      origin={page.url.origin}
-      base={searchBasePath}
-      {loginUrl}
-      selectedCount={selection.selectedCount}
-      searchDestination={resolve("test-results")}
-      restoreFallback={() => tableRegion?.focus({ preventScroll: true })}
-      blocked={ruleReview || ruleBusy}
-      beforeOpen={prepareReview}
-      onbusy={(value) => {
-        selectionBusy = value;
-      }}
-      onreview={(value) => {
-        selectionReview = value;
-      }}
-      oncomplete={bulkComplete}
-      onrefresh={refreshResults}
-    />
-    <span role="status">
-      {selection.selectedCount} selected{selection.allMatches
-        ? ` across the applied search (${selection.exclusions.size} excluded)`
-        : ""}
-    </span>
-    {#if selection.selectedCount > 0 || selection.allMatches}
-      <Button
-        type="button"
-        density="dense"
-        disabled={searchMoving || bulkBusy || reviewOpen}
-        onclick={() => {
-          if (!searchMoving && !bulkBusy && !reviewOpen) selection.clear();
-        }}>Clear selection</Button
+  <div class="results-actions" role="group" aria-label="Results actions">
+    <div class="selection-actions" role="group" aria-label="Result selection">
+      <BulkIssueActions
+        scope={bulkScope}
+        reviewKey={bulkReviewKey}
+        origin={page.url.origin}
+        base={searchBasePath}
+        {loginUrl}
+        selectedCount={selection.selectedCount}
+        searchDestination={resolve("test-results")}
+        restoreFallback={() => tableRegion?.focus({ preventScroll: true })}
+        blocked={ruleReview || ruleBusy}
+        beforeOpen={prepareReview}
+        onbusy={(value) => {
+          selectionBusy = value;
+        }}
+        onreview={(value) => {
+          selectionReview = value;
+        }}
+        oncomplete={bulkComplete}
+        onrefresh={refreshResults}
+      />
+      <span
+        role="status"
+        class:empty-selection={!selection.selectedCount &&
+          !selection.allMatches}
       >
-    {/if}
-    {#if selectionPage && !selection.allMatches && selection.matchCount > selectionPage.ids.length && selectionPage.capability.allLoadedSelected()}
-      <Button
-        type="button"
-        density="dense"
-        disabled={!selectionPage.capability.enabled()}
-        onclick={selectionPage.capability.toggleAllMatches}
-        >Select all {selection.matchCount} matches</Button
-      >
-    {/if}
+        {#if selection.selectedCount || selection.allMatches}
+          {selection.selectedCount} selected{selection.allMatches
+            ? " across the applied search"
+            : ""}{selection.exclusions.size
+            ? ` (${selection.exclusions.size} excluded)`
+            : ""}
+        {/if}
+      </span>
+      {#if selection.selectedCount > 0 || selection.allMatches}
+        <Button
+          type="button"
+          density="dense"
+          disabled={searchMoving || bulkBusy || reviewOpen}
+          onclick={() => {
+            if (!searchMoving && !bulkBusy && !reviewOpen) selection.clear();
+          }}>Clear selection</Button
+        >
+      {/if}
+      {#if selectionPage && !selection.allMatches && selection.matchCount > selectionPage.ids.length && selectionPage.capability.allLoadedSelected()}
+        <Button
+          type="button"
+          density="dense"
+          disabled={!selectionPage.capability.enabled()}
+          onclick={selectionPage.capability.toggleAllMatches}
+          >Select all {selection.matchCount} matches</Button
+        >
+      {/if}
+    </div>
+    <div class="rule-actions">
+      <CreateAttachmentRule
+        scope={ruleScope}
+        reviewKey={datasetKey}
+        origin={page.url.origin}
+        base={searchBasePath}
+        {loginUrl}
+        blocked={selectionReview || selectionBusy}
+        beforeOpen={prepareReview}
+        onbusy={(value) => {
+          ruleBusy = value;
+        }}
+        onreview={(value) => {
+          ruleReview = value;
+        }}
+        oncomplete={(message) => {
+          bulkMessage = message;
+        }}
+      />
+    </div>
   </div>
   {#if bulkMessage}<p class="bulk-message" role="status">{bulkMessage}</p>{/if}
 
@@ -2202,19 +2211,32 @@
     margin-bottom: 0.5rem;
   }
 
-  .rule-actions,
-  .selection-actions,
+  .results-actions,
   .bulk-message {
     flex: 0 0 auto;
     margin-bottom: 0.5rem;
   }
 
+  .results-actions,
   .selection-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
+  }
+
+  .selection-actions {
+    position: relative;
+    min-width: 0;
     font-size: 0.875rem;
+  }
+
+  .empty-selection {
+    position: absolute;
+  }
+
+  .rule-actions {
+    margin-inline-start: auto;
   }
 
   .search-filter-panel {

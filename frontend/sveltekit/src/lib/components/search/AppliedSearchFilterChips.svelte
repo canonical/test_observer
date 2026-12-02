@@ -167,18 +167,23 @@
 
 <style>
   .applied-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem 0.75rem;
     min-width: 0;
     margin: 0 0 0.75rem;
   }
 
   h2 {
-    margin: 0 0 0.35rem;
+    margin: 0;
     font-size: 0.875rem;
     font-weight: 500;
   }
 
   ul {
     display: flex;
+    flex: 1 1 14rem;
     flex-wrap: wrap;
     gap: 0.35rem;
     min-width: 0;

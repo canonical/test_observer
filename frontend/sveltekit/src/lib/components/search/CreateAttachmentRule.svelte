@@ -2,7 +2,13 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <script lang="ts">
   import { onDestroy, tick } from "svelte";
-  import { Button, Link, Modal } from "@canonical/svelte-ds-app-launchpad";
+  import {
+    Button,
+    Link,
+    Modal,
+    Popover,
+  } from "@canonical/svelte-ds-app-launchpad";
+  import { HelpIcon } from "@canonical/svelte-icons";
   import { silentApi } from "$lib/api/client";
   import { userStore } from "$lib/stores/user.svelte";
   import type { AttachmentRuleFilters, Capability } from "$lib/testResultsBulk";
@@ -289,18 +295,33 @@
     type="button"
     density="dense"
     disabled={Boolean(reason) || open || busy}
-    aria-describedby={`${id}-reason`}
+    aria-describedby={reason && !open && !busy ? `${id}-reason` : undefined}
     onpointerdown={beforeOpen}
     onkeydown={(event) => {
       if (["Enter", " "].includes(event.key)) beforeOpen();
     }}
     onclick={start}>Create Attachment Rule…</Button
   >
-  {#if reason}<p id={`${id}-reason`} role="status">{reason}</p>{:else}<span
-      id={`${id}-reason`}
-      class="hint"
-      >Persistent rule from the applied search, not selected rows.</span
-    >{/if}
+  {#if reason && !open && !busy}
+    <Popover
+      class="rule-help"
+      position="block-end span-inline-start"
+      positionTryFallbacks="flip-block"
+    >
+      {#snippet trigger(triggerProps, expanded)}
+        <Button
+          {...triggerProps}
+          type="button"
+          density="dense"
+          aria-expanded={expanded}
+          aria-label="Why is Create Attachment Rule unavailable?"
+          aria-describedby={`${id}-reason`}
+          >{#snippet iconLeft()}<HelpIcon />{/snippet}</Button
+        >
+      {/snippet}
+      <p id={`${id}-reason`}>{reason}</p>
+    </Popover>
+  {/if}
 </div>
 
 {#if open}
@@ -336,22 +357,10 @@
       >
       <Modal.Content.Body class="attachment-rule-body">
         <p>
-          <strong>Persistent ENABLED rule based on the APPLIED SEARCH.</strong> This
-          is not a one-off attachment to current results. It remains enabled for ongoing
-          server-side matching, including newly submitted results and end-test processing.
+          This rule uses the applied filters and also matches future results.
+          Row selection and grid filters don’t limit it.
         </p>
-        <p>
-          <strong
-            >Row selection, all-matches exclusions and local grid filtering are
-            ignored.</strong
-          > They do not narrow this rule. Zero current matches does not limit its
-          future effect.
-        </p>
-        <h3>Frozen applied search criteria</h3>
-        <p>
-          Read only. Close this review and adjust the search chips to change the
-          criteria.
-        </p>
+        <h3>Applied filters</h3>
         {#if target}<dl>
             {#each ruleCriteria(target) as criterion (criterion.label)}<dt>
                 {criterion.label}
@@ -452,11 +461,19 @@
     gap: 0.25rem 0.75rem;
     min-width: 0;
   }
-  .query-rule-action p,
-  .hint {
+  :global(.ds.popover.rule-help) {
+    max-width: min(20rem, calc(100vw - 2rem));
+    padding: 0.5rem 0.75rem;
+    box-sizing: border-box;
+    color: var(--lp-color-text-default);
+    background: var(--lp-color-background-default);
+    border: 1px solid var(--lp-color-border-default);
+    border-radius: 0.25rem;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+  }
+  .query-rule-action p {
     margin: 0;
     font-size: 0.875rem;
-    color: var(--lp-color-text-muted);
   }
   :global(html:has(dialog.attachment-rule-review[open])) {
     overflow: hidden;

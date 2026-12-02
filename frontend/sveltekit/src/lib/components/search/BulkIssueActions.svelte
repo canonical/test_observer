@@ -455,7 +455,6 @@
   role="menu"
   tabindex={-1}
   aria-label="Bulk actions"
-  aria-describedby={`${id}-menu-reason`}
   positionTryFallbacks="flip-block"
   onbeforetoggle={(event) => {
     if (event.newState === "open") {
@@ -496,7 +495,7 @@
     role="menuitem"
     density="dense"
     disabled={Boolean(menuReason)}
-    aria-describedby={`${id}-menu-reason`}
+    aria-describedby={menuReason ? `${id}-menu-reason` : undefined}
     onclick={() => start("attach")}>Attach Issue…</Button
   >
   <Button
@@ -504,35 +503,39 @@
     role="menuitem"
     density="dense"
     disabled={Boolean(menuReason)}
-    aria-describedby={`${id}-menu-reason`}
+    aria-describedby={menuReason ? `${id}-menu-reason` : undefined}
     onclick={() => start("detach")}>Detach Issue…</Button
   >
-  <p id={`${id}-menu-reason`} role="status">
-    {menuReason || "Review the selected scope and one issue before submitting."}
-  </p>
+  {#if menuReason}<p id={`${id}-menu-reason`} role="status">
+      {menuReason}
+    </p>{/if}
   <hr />
   <Button
     type="button"
     role="menuitem"
     density="dense"
     disabled={Boolean(createRerunReason)}
-    aria-describedby={`${id}-create-rerun-reason`}
+    aria-describedby={createRerunReason
+      ? `${id}-create-rerun-reason`
+      : undefined}
     onclick={() => startRerun("create")}>Create Rerun Requests…</Button
   >
-  <p id={`${id}-create-rerun-reason`} role="status">
-    {createRerunReason || "Review which rerun request groups to create."}
-  </p>
+  {#if createRerunReason}<p id={`${id}-create-rerun-reason`} role="status">
+      {createRerunReason}
+    </p>{/if}
   <Button
     type="button"
     role="menuitem"
     density="dense"
     disabled={Boolean(deleteRerunReason)}
-    aria-describedby={`${id}-delete-rerun-reason`}
+    aria-describedby={deleteRerunReason
+      ? `${id}-delete-rerun-reason`
+      : undefined}
     onclick={() => startRerun("delete")}>Delete Rerun Requests…</Button
   >
-  <p id={`${id}-delete-rerun-reason`} role="status">
-    {deleteRerunReason || "Review which rerun request groups to delete."}
-  </p>
+  {#if deleteRerunReason}<p id={`${id}-delete-rerun-reason`} role="status">
+      {deleteRerunReason}
+    </p>{/if}
 </Popover>
 <BulkRerunReview
   bind:this={rerunReview}
@@ -589,28 +592,26 @@
       <Modal.Content.Body class="bulk-issue-body">
         {#if target}
           <p>
-            <strong>{count} test results</strong>
             {target.kind === "query"
-              ? "across all matches of the applied query"
-              : "selected explicitly by result ID, including other pages"}.
+              ? `All ${count} test results matching the applied filters`
+              : `${count} selected test results`}
           </p>
-          {#if target.kind === "explicit"}<p class="scope-ids">
-              Result IDs: {target.resultIds.join(", ")}
-            </p>{:else}<h3>Applied query conditions</h3>
-            <dl>
-              {#each Object.entries(target.filters) as [name, value] (name)}<dt>
-                  {name}
-                </dt>
-                <dd>{JSON.stringify(value)}</dd>{/each}
-            </dl>{/if}
-          <p>
-            This review excludes local grid filters, sorting and pagination. The
-            count is a frozen preview, not a server transaction or changed
-            count. Server data can change before submission{target.kind ===
-            "query"
-              ? "; the query is evaluated by the server when submitted, not frozen IDs"
-              : ""}.
-          </p>
+          {#if target.kind === "query"}<p>
+              Grid filters don’t limit this action. The match count may change
+              before you submit.
+            </p>{/if}
+          <details>
+            <summary>Show scope details</summary>
+            {#if target.kind === "explicit"}<p>
+                Result IDs: {target.resultIds.join(", ")}
+              </p>{:else}<dl>
+                {#each Object.entries(target.filters) as [name, value] (name)}<dt
+                  >
+                    {name}
+                  </dt>
+                  <dd>{JSON.stringify(value)}</dd>{/each}
+              </dl>{/if}
+          </details>
         {/if}
         {#if checking}<p role="status">
             Checking permissions…
@@ -774,13 +775,8 @@
     font-size: 1.25rem;
     margin: 0;
   }
-  h3 {
-    font-size: 1rem;
-  }
-  dl,
-  .scope-ids,
-  .chosen-issue {
-    overflow-wrap: anywhere;
+  summary {
+    cursor: pointer;
   }
   dt {
     font-weight: 550;
