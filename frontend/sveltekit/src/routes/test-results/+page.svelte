@@ -19,9 +19,9 @@
 <script lang="ts">
   import type { PageProps } from "./$types";
   import { onDestroy, tick, untrack } from "svelte";
-  import { page } from "$app/state";
+  import { navigating, page } from "$app/state";
   import { SvelteSet, SvelteURL } from "svelte/reactivity";
-  import { goto, invalidate } from "$app/navigation";
+  import { beforeNavigate, goto, invalidate } from "$app/navigation";
   import { resolve } from "$app/paths";
   import {
     Button,
@@ -49,6 +49,16 @@
   } from "$lib/components/search/SearchGridValueDialog.svelte";
   import SearchResultDetails from "$lib/components/search/SearchResultDetails.svelte";
   import AppliedSearchFilterChips from "$lib/components/search/AppliedSearchFilterChips.svelte";
+  import BulkIssueActions from "$lib/components/search/BulkIssueActions.svelte";
+  import CreateAttachmentRule from "$lib/components/search/CreateAttachmentRule.svelte";
+  import {
+    attachmentRuleFilters,
+    freezeBulkTarget,
+  } from "$lib/testResultsBulk";
+  import {
+    selectionQuery,
+    TestResultsSelection,
+  } from "$lib/testResultsSelection.svelte";
   import { createTrackColumnWidthActions } from "$lib/components/dashboard/trackColumnWidthActions";
   import { createUserResizeViewHost } from "$lib/gridViewUrl";
   import { gridColumnPreferences } from "$lib/gridColumnPreferences";
@@ -209,6 +219,9 @@
   let loadState = $state<LoadState>("loading");
   let resultsFailure = $state<ResultsFailure | null>(null);
   let retryGeneration = $state(0);
+  let mutationRefresh = $state.raw<{ url: string; attempt: number } | null>(
+    null,
+  );
   let navigationError = $state(false);
   // The URL tag guards against painting a prior response during client navigation.
   let requestUrlState = $state<string | null>(null);
@@ -484,8 +497,16 @@
       ? response
       : null,
   );
+  const refreshingResults = $derived(
+    mutationRefresh?.url === pageHref &&
+      mutationRefresh.attempt === retryGeneration,
+  );
+  const gridResponse = $derived(
+    currentResponse ??
+      (refreshingResults && requestUrlState === pageHref ? response : null),
+  );
   const rows = $derived(
-    currentResponse ? toGridRows(currentResponse.test_results) : [],
+    gridResponse ? toGridRows(gridResponse.test_results) : [],
   );
   const range = $derived(
     currentResponse ? searchPageRange(currentResponse) : null,
@@ -499,6 +520,129 @@
       ? null
       : Math.min(Math.max(1, Math.trunc(jumpValue)), totalPages),
   );
+
+  const selection = new TestResultsSelection();
+  const appliedPredicate = $derived({ filters: appliedFilters, problems });
+  const predicate = $derived(selectionQuery(appliedPredicate));
+  let selectionBusy = $state(false);
+  let ruleBusy = $state(false);
+  let selectionReview = $state(false);
+  let ruleReview = $state(false);
+  let bulkMessage = $state("");
+  const reviewOpen = $derived(selectionReview || ruleReview);
+  const bulkBusy = $derived(selectionBusy || ruleBusy);
+  // The committed URL and response can remain unchanged while the router loads
+  // an accepted page, history or route change. They are not an actionable scope.
+  const searchMoving = $derived(
+    searchNavigationPending || navigating.type !== null,
+  );
+  const datasetKey = $derived(JSON.stringify([pageHref, retryGeneration]));
+  const bulkReviewKey = $derived(
+    JSON.stringify([datasetKey, selection.snapshot()]),
+  );
+
+  beforeNavigate(({ cancel }) => {
+    if (bulkBusy) cancel();
+  });
+
+  $effect.pre(() => {
+    const query = predicate;
+    const count = currentResponse?.count;
+    untrack(() => {
+      selection.setQuery(query);
+      if (typeof count === "number") selection.updateCount(count);
+    });
+  });
+
+  const selectionPage = $derived.by(() => {
+    const owner = currentResponse;
+    const key = datasetKey;
+    if (!owner || !predicate || selection.query?.key !== predicate.key)
+      return null;
+    // The epoch also revokes callbacks from before a same-query reapply or clear.
+    const ids = owner.test_results.map(({ test_result }) => test_result.id);
+    const capability = selection.page(
+      ids,
+      () =>
+        live &&
+        currentResponse === owner &&
+        datasetKey === key &&
+        selection.query?.key === predicate?.key &&
+        !searchMoving &&
+        !reviewOpen &&
+        !bulkBusy,
+      owner.test_results.map(({ test_result, test_execution }) => ({
+        resultId: test_result.id,
+        executionId: test_execution?.id,
+      })),
+    );
+    return {
+      ids,
+      capability,
+      model: {
+        isSelected: (_id: string, row: TestResultGridRow) =>
+          capability.isSelected(row.id),
+        headerState: () => capability.headerState(ids),
+        toggle: (_id: string, row: TestResultGridRow, next: boolean) => {
+          if (rows.includes(row)) capability.toggle([row.id], next);
+        },
+        toggleAll: (next: boolean) => capability.toggle(ids, next),
+        selectedCount: () => selection.selectedCount,
+      },
+    };
+  });
+
+  function bulkReadiness(mutating: boolean) {
+    return {
+      available: live && currentResponse !== null && !isInvalid,
+      loading: isLoading,
+      moving: searchMoving,
+      accessError: resultsFailure !== null,
+      unapplied: unapplied || draftProblems.length > 0,
+      mutating,
+    };
+  }
+
+  function bulkScope(ownSubmission = false) {
+    return freezeBulkTarget(
+      selection.snapshot(),
+      appliedPredicate,
+      bulkReadiness(ruleBusy || (selectionBusy && !ownSubmission)),
+    );
+  }
+
+  function ruleScope(ownSubmission = false) {
+    return attachmentRuleFilters(
+      appliedPredicate,
+      bulkReadiness(selectionBusy || (ruleBusy && !ownSubmission)),
+    );
+  }
+
+  function prepareReview() {
+    discardDetails();
+    valueSelection = null;
+    if (filterDrawerOpen) {
+      filterDrawerOpen = false;
+      ++filterDrawerFocusGeneration;
+      clearFilterHighlight();
+    }
+  }
+
+  async function refreshResults() {
+    if (!live) return;
+    prepareReview();
+    mutationRefresh = { url: pageHref, attempt: retryGeneration + 1 };
+    ++retryGeneration;
+    await tick();
+  }
+
+  async function bulkComplete(key: string, message: string) {
+    if (!live) return;
+    if (key === bulkReviewKey) selection.clear();
+    bulkMessage = message;
+    await refreshResults();
+    if (live) tableRegion?.focus({ preventScroll: true });
+  }
 
   const columns: GridColumns<TestResultGridRow> = [
     {
@@ -611,7 +755,7 @@
     owner: string,
     trigger: HTMLButtonElement,
   ) {
-    if (!live || !currentResponse || !rows.includes(row)) return;
+    if (!live || reviewOpen || !currentResponse || !rows.includes(row)) return;
     // Snapshot the items so reusing a virtualized cell cannot change the modal.
     const items =
       field === "issues"
@@ -708,7 +852,10 @@
       parsedFilters.filters.families.some((value) => value.trim() !== "");
     const attempt = retryGeneration;
     const generation = ++requestGeneration;
-    response = null;
+    if (untrack(() => mutationRefresh && !refreshingResults))
+      mutationRefresh = null;
+    if (!untrack(() => refreshingResults && requestUrlState === requestUrl))
+      response = null;
     resultsFailure = null;
     requestUrlState = requestUrl;
     navigationError = false;
@@ -813,6 +960,7 @@
 
   onDestroy(() => {
     live = false;
+    selection.clear();
     requestGeneration += 1;
     clearFilterHighlight();
     discardDetails();
@@ -916,7 +1064,7 @@
   }
 
   function showDetails(resultId: number, trigger: HTMLButtonElement) {
-    if (!live || isLoading || !hasLoadedResult(resultId)) return;
+    if (!live || reviewOpen || isLoading || !hasLoadedResult(resultId)) return;
     trigger.focus({ preventScroll: true });
     invalidatedDetails = null;
     void loadDetails(resultId, trigger);
@@ -1179,7 +1327,8 @@
   }
 
   async function applySearch(filters: SearchFilters) {
-    if (searchNavigationPending) return;
+    if (searchMoving || bulkBusy) return;
+    selection.clear();
     const target = new SvelteURL(page.url.href);
     target.search = serializeSearchFilters(
       filters,
@@ -1208,7 +1357,7 @@
   }
 
   function clearSearch() {
-    if (searchNavigationPending) return;
+    if (searchMoving || bulkBusy) return;
     clearDrafts();
     void applySearch(emptySearchFilters());
   }
@@ -1394,7 +1543,7 @@
         type="submit"
         density="dense"
         severity="brand"
-        disabled={!canApplySearch || searchNavigationPending}
+        disabled={!canApplySearch || searchMoving || bulkBusy}
       >
         {#snippet iconLeft()}<SearchIcon />{/snippet}
         Search
@@ -1405,7 +1554,7 @@
           density="dense"
           class="clear-all-button"
           onclick={clearSearch}
-          disabled={searchNavigationPending}>Clear all</Button
+          disabled={searchMoving || bulkBusy}>Clear all</Button
         >
       {/if}
     </form>
@@ -1418,6 +1567,75 @@
       onselect={openFilterForFilter}
     />
   {/if}
+
+  <div class="rule-actions">
+    <CreateAttachmentRule
+      scope={ruleScope}
+      reviewKey={datasetKey}
+      origin={page.url.origin}
+      base={searchBasePath}
+      {loginUrl}
+      blocked={selectionReview || selectionBusy}
+      beforeOpen={prepareReview}
+      onbusy={(value) => {
+        ruleBusy = value;
+      }}
+      onreview={(value) => {
+        ruleReview = value;
+      }}
+      oncomplete={(message) => {
+        bulkMessage = message;
+      }}
+    />
+  </div>
+
+  <div class="selection-actions" role="group" aria-label="Result selection">
+    <BulkIssueActions
+      scope={bulkScope}
+      reviewKey={bulkReviewKey}
+      origin={page.url.origin}
+      base={searchBasePath}
+      {loginUrl}
+      selectedCount={selection.selectedCount}
+      searchDestination={resolve("test-results")}
+      restoreFallback={() => tableRegion?.focus({ preventScroll: true })}
+      blocked={ruleReview || ruleBusy}
+      beforeOpen={prepareReview}
+      onbusy={(value) => {
+        selectionBusy = value;
+      }}
+      onreview={(value) => {
+        selectionReview = value;
+      }}
+      oncomplete={bulkComplete}
+      onrefresh={refreshResults}
+    />
+    <span role="status">
+      {selection.selectedCount} selected{selection.allMatches
+        ? ` across the applied search (${selection.exclusions.size} excluded)`
+        : ""}
+    </span>
+    {#if selection.selectedCount > 0 || selection.allMatches}
+      <Button
+        type="button"
+        density="dense"
+        disabled={searchMoving || bulkBusy || reviewOpen}
+        onclick={() => {
+          if (!searchMoving && !bulkBusy && !reviewOpen) selection.clear();
+        }}>Clear selection</Button
+      >
+    {/if}
+    {#if selectionPage && !selection.allMatches && selection.matchCount > selectionPage.ids.length && selectionPage.capability.allLoadedSelected()}
+      <Button
+        type="button"
+        density="dense"
+        disabled={!selectionPage.capability.enabled()}
+        onclick={selectionPage.capability.toggleAllMatches}
+        >Select all {selection.matchCount} matches</Button
+      >
+    {/if}
+  </div>
+  {#if bulkMessage}<p class="bulk-message" role="status">{bulkMessage}</p>{/if}
 
   <dialog
     id={filterDrawerId}
@@ -1793,7 +2011,7 @@
             >
           {/if}
         </div>
-      {:else if isLoading || rows.length > 0}
+      {:else if isLoading || rows.length > 0 || refreshingResults}
         <div
           class="grid-wrapper"
           role="region"
@@ -1818,8 +2036,10 @@
             showFilterRow={false}
             showPagination={false}
             pageable={false}
-            selectionMode="none"
-            showRowSelection={false}
+            selectionMode="row"
+            showRowSelection
+            selectionBar={false}
+            rowSelectionModel={selectionPage?.model}
             contextMenu={false}
             virtualization
             columnVirtualization={false}
@@ -1830,7 +2050,8 @@
             rowResize={false}
           />
         </div>
-      {:else if currentResponse}
+      {/if}
+      {#if currentResponse && rows.length === 0}
         <p class="state-message" role="status">
           No test results match the applied filters.
         </p>
@@ -1979,6 +2200,21 @@
 
   .filter-toolbar {
     margin-bottom: 0.5rem;
+  }
+
+  .rule-actions,
+  .selection-actions,
+  .bulk-message {
+    flex: 0 0 auto;
+    margin-bottom: 0.5rem;
+  }
+
+  .selection-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.875rem;
   }
 
   .search-filter-panel {

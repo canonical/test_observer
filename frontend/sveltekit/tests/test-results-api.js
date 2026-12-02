@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Canonical Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
-/** @typedef {{ signal?: AbortSignal }} RequestOptions */
+/** @typedef {{ signal?: AbortSignal, method?: string, body?: string }} RequestOptions */
 /** @typedef {{ path: string; options: RequestOptions }} TestRequest */
 /** @typedef {(path: string, options: RequestOptions) => Promise<unknown>} ApiHandler */
 
