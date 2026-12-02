@@ -32,11 +32,14 @@
     type GridColumns,
     type SvGridApi,
   } from "@svgrid/grid";
-  import { silentApi } from "$lib/api/client";
+  import { FetchError, silentApi } from "$lib/api/client";
+  import { getApiRoot } from "$lib/config";
+  import { userStore } from "$lib/stores/user.svelte";
   import SearchSuggestionPicker from "$lib/components/SearchSuggestionPicker.svelte";
   import SearchMetadataEditor from "$lib/components/SearchMetadataEditor.svelte";
   import SearchGridActions from "$lib/components/search/SearchGridActions.svelte";
   import SearchResultDetails from "$lib/components/search/SearchResultDetails.svelte";
+  import AppliedSearchFilterChips from "$lib/components/search/AppliedSearchFilterChips.svelte";
   import { createTrackColumnWidthActions } from "$lib/components/dashboard/trackColumnWidthActions";
   import {
     AUTOSAVE_SLOT,
@@ -159,8 +162,11 @@
   }
 
   type LoadState = "invalid" | "loading" | "loaded" | "failed";
+  type ResultsFailure =
+    "request" | "login-required" | "forbidden" | "session-check";
   let response = $state.raw<TestResultSearchPageResponse | null>(null);
   let loadState = $state<LoadState>("loading");
+  let resultsFailure = $state<ResultsFailure | null>(null);
   let retryGeneration = $state(0);
   let navigationError = $state(false);
   // The URL tag guards against painting a prior response during client navigation.
@@ -242,6 +248,9 @@
   let filterDrawerTrigger: HTMLButtonElement | null = null;
   let filterDrawerBody: HTMLDivElement | null = null;
   let filterDrawerFocusGeneration = 0;
+  let highlightedFilterKey = $state<string | null>(null);
+  let filterHighlightTimer: ReturnType<typeof setTimeout> | null = null;
+  let filterHighlightGeneration = 0;
   const filterDrawerId = "test-result-filter-drawer";
   const filterDrawerTitleId = "test-result-filter-title";
 
@@ -522,6 +531,7 @@
     const attempt = retryGeneration;
     const generation = ++requestGeneration;
     response = null;
+    resultsFailure = null;
     requestUrlState = requestUrl;
     navigationError = false;
 
@@ -579,13 +589,44 @@
         response = result;
         loadState = "loaded";
       })
-      .catch(() => {
+      .catch(async (requestError: unknown) => {
         if (
           generation !== requestGeneration ||
           attempt !== retryGeneration ||
+          requestUrl !== page.url.href ||
           controller.signal.aborted
         )
           return;
+
+        if (
+          requestError instanceof FetchError &&
+          (requestError.status === 401 || requestError.status === 403)
+        ) {
+          let authStatus: "authenticated" | "unauthenticated" | "unknown";
+          try {
+            authStatus = await userStore.refresh(
+              globalThis.fetch,
+              controller.signal,
+            );
+          } catch {
+            authStatus = "unknown";
+          }
+          if (
+            generation !== requestGeneration ||
+            attempt !== retryGeneration ||
+            requestUrl !== page.url.href ||
+            controller.signal.aborted
+          )
+            return;
+          resultsFailure =
+            authStatus === "unknown"
+              ? "session-check"
+              : requestError.status === 403 && authStatus === "authenticated"
+                ? "forbidden"
+                : "login-required";
+        } else {
+          resultsFailure = "request";
+        }
         response = null;
         loadState = "failed";
       });
@@ -595,6 +636,7 @@
   onDestroy(() => {
     live = false;
     requestGeneration += 1;
+    clearFilterHighlight();
     discardDetails();
     clearGridPersistence();
   });
@@ -637,8 +679,13 @@
   function retry() {
     // Without a family list the page stays fail-closed, so reload the list too.
     if (data.familyNamesError) void refreshFamilies();
+    resultsFailure = null;
     retryGeneration += 1;
   }
+
+  const loginUrl = $derived(
+    `${getApiRoot()}/v1/auth/saml/login?return_to=${encodeURIComponent(page.url.href)}`,
+  );
 
   function discardDetails() {
     detailsGeneration += 1;
@@ -811,22 +858,88 @@
     editDraft(key);
   }
 
-  async function openFilterDrawer(event: MouseEvent) {
-    filterDrawerTrigger = event.currentTarget as HTMLButtonElement;
+  function clearFilterHighlight() {
+    ++filterHighlightGeneration;
+    if (filterHighlightTimer) clearTimeout(filterHighlightTimer);
+    filterHighlightTimer = null;
+    highlightedFilterKey = null;
+  }
+
+  function highlightFilter(key: string) {
+    const generation = ++filterHighlightGeneration;
+    if (filterHighlightTimer) clearTimeout(filterHighlightTimer);
+    filterHighlightTimer = null;
+    highlightedFilterKey = key;
+    filterHighlightTimer = setTimeout(() => {
+      if (generation === filterHighlightGeneration) highlightedFilterKey = null;
+      filterHighlightTimer = null;
+    }, 1800);
+  }
+
+  function scrollFilterDrawerTo(target: HTMLElement) {
+    const body = filterDrawerBody;
+    if (!body) return;
+    const bodyRect = body.getBoundingClientRect();
+    const targetRect = target.getBoundingClientRect();
+    const delta =
+      targetRect.top -
+      bodyRect.top -
+      (body.clientHeight - targetRect.height) / 2;
+    const reduceMotion =
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    body.scrollTo({
+      top: body.scrollTop + delta,
+      behavior: reduceMotion ? "auto" : "smooth",
+    });
+  }
+
+  async function showFilterDrawer(
+    trigger: HTMLButtonElement,
+    filterKey?: string,
+  ) {
     ++filterDrawerFocusGeneration;
+    filterDrawerTrigger = trigger;
     filterDrawerOpen = true;
     // Draft families are validated against the cached list, so refresh it
     // once per opening to accept families created since it was loaded.
     void refreshFamilies();
     await tick();
     if (!filterDrawerOpen) return;
-    filterDrawerBody
-      ?.querySelector<HTMLElement>("input, textarea, select, button")
-      ?.focus({ preventScroll: true });
+
+    const group = filterKey
+      ? filterDrawerBody?.querySelector<HTMLElement>(
+          `[data-search-filter-key="${filterKey}"]`,
+        )
+      : null;
+    if (group && filterKey) {
+      scrollFilterDrawerTo(group);
+      highlightFilter(filterKey);
+    }
+    const target =
+      filterKey === "execution_metadata"
+        ? group?.querySelector<HTMLElement>('input[name="metadata-value"]')
+        : group?.querySelector<HTMLElement>(
+            'input:not([type="hidden"]), textarea, select, button',
+          );
+    (
+      target ??
+      filterDrawerBody?.querySelector<HTMLElement>(
+        "input, textarea, select, button",
+      )
+    )?.focus({ preventScroll: true });
+  }
+
+  async function openFilterDrawer(event: MouseEvent) {
+    await showFilterDrawer(event.currentTarget as HTMLButtonElement);
+  }
+
+  function openFilterForFilter(key: string, trigger: HTMLButtonElement) {
+    void showFilterDrawer(trigger, key);
   }
 
   function restoreFilterDrawerFocus() {
     filterDrawerOpen = false;
+    clearFilterHighlight();
     const generation = ++filterDrawerFocusGeneration;
     void tick().then(() => {
       if (generation !== filterDrawerFocusGeneration || filterDrawerOpen)
@@ -900,6 +1013,13 @@
     >
   </div>
 
+  {#if !isInvalid}
+    <AppliedSearchFilterChips
+      filters={appliedFilters}
+      onselect={openFilterForFilter}
+    />
+  {/if}
+
   <SidePanel
     id={filterDrawerId}
     class="search-filter-panel"
@@ -964,7 +1084,12 @@
               <h3 id="common-filters-title">Common filters</h3>
               <div class="filter-grid">
                 {#each commonFilterFields as field (field.key)}
-                  <div class="filter-control">
+                  <div
+                    class="filter-control"
+                    data-search-filter-key={field.key}
+                    class:filter-group-highlighted={highlightedFilterKey ===
+                      field.key}
+                  >
                     <label for="filter-{field.key}">{field.label}</label>
                     <textarea
                       id="filter-{field.key}"
@@ -984,7 +1109,13 @@
                     {/if}
                   </div>
                 {/each}
-                <label class="filter-control" for="filter-from-date">
+                <label
+                  class="filter-control"
+                  for="filter-from-date"
+                  data-search-filter-key="from_date"
+                  class:filter-group-highlighted={highlightedFilterKey ===
+                    "from_date"}
+                >
                   Created from (UTC)
                   <input
                     id="filter-from-date"
@@ -996,7 +1127,13 @@
                     oninput={() => editDraft("from_date")}
                   />
                 </label>
-                <label class="filter-control" for="filter-until-date">
+                <label
+                  class="filter-control"
+                  for="filter-until-date"
+                  data-search-filter-key="until_date"
+                  class:filter-group-highlighted={highlightedFilterKey ===
+                    "until_date"}
+                >
                   Created to (UTC)
                   <input
                     id="filter-until-date"
@@ -1021,7 +1158,12 @@
               <h3 id="advanced-filters-title">Advanced filters</h3>
               <div class="filter-grid">
                 {#each advancedTextFields as field (field.key)}
-                  <div class="filter-control">
+                  <div
+                    class="filter-control"
+                    data-search-filter-key={field.key}
+                    class:filter-group-highlighted={highlightedFilterKey ===
+                      field.key}
+                  >
                     <label for="filter-{field.key}">{field.label}</label>
                     <textarea
                       id="filter-{field.key}"
@@ -1033,7 +1175,12 @@
                       oninput={() => editDraft(field.key)}></textarea>
                   </div>
                 {/each}
-                <fieldset class="filter-control advanced-control wide-control">
+                <fieldset
+                  class="filter-control advanced-control wide-control"
+                  data-search-filter-key="artefact_stages"
+                  class:filter-group-highlighted={highlightedFilterKey ===
+                    "artefact_stages"}
+                >
                   <legend>Artefact stage</legend>
                   <div class="choice-list">
                     {#each stageOptions as stage (stage)}
@@ -1071,7 +1218,12 @@
                     >
                   </div>
                 </fieldset>
-                <fieldset class="filter-control advanced-control">
+                <fieldset
+                  class="filter-control advanced-control"
+                  data-search-filter-key="test_execution_statuses"
+                  class:filter-group-highlighted={highlightedFilterKey ===
+                    "test_execution_statuses"}
+                >
                   <legend>Execution status</legend>
                   <div class="choice-list">
                     {#each executionStatuses as status (status)}
@@ -1108,7 +1260,13 @@
                     {/each}
                   </div>
                 </fieldset>
-                <label class="filter-control" for="filter-artefact-is-archived">
+                <label
+                  class="filter-control"
+                  for="filter-artefact-is-archived"
+                  data-search-filter-key="artefact_is_archived"
+                  class:filter-group-highlighted={highlightedFilterKey ===
+                    "artefact_is_archived"}
+                >
                   Artefact archived
                   <select
                     id="filter-artefact-is-archived"
@@ -1127,7 +1285,13 @@
                     ><option value="false">No</option>
                   </select>
                 </label>
-                <label class="filter-control" for="filter-rerun-is-requested">
+                <label
+                  class="filter-control"
+                  for="filter-rerun-is-requested"
+                  data-search-filter-key="rerun_is_requested"
+                  class:filter-group-highlighted={highlightedFilterKey ===
+                    "rerun_is_requested"}
+                >
                   Rerun requested
                   <select
                     id="filter-rerun-is-requested"
@@ -1146,7 +1310,13 @@
                     ><option value="false">No</option>
                   </select>
                 </label>
-                <label class="filter-control" for="filter-execution-is-latest">
+                <label
+                  class="filter-control"
+                  for="filter-execution-is-latest"
+                  data-search-filter-key="execution_is_latest"
+                  class:filter-group-highlighted={highlightedFilterKey ===
+                    "execution_is_latest"}
+                >
                   Execution version
                   <select
                     id="filter-execution-is-latest"
@@ -1165,7 +1335,12 @@
                     ><option value="false">Older only</option>
                   </select>
                 </label>
-                <fieldset class="filter-control advanced-control">
+                <fieldset
+                  class="filter-control advanced-control"
+                  data-search-filter-key="issues"
+                  class:filter-group-highlighted={highlightedFilterKey ===
+                    "issues"}
+                >
                   <legend>Issues</legend>
                   <div class="choice-list">
                     <label
@@ -1214,7 +1389,12 @@
                     </ul>
                   {/if}
                 </fieldset>
-                <fieldset class="filter-control advanced-control">
+                <fieldset
+                  class="filter-control advanced-control"
+                  data-search-filter-key="reviewer_ids"
+                  class:filter-group-highlighted={highlightedFilterKey ===
+                    "reviewer_ids"}
+                >
                   <legend>Reviewers</legend>
                   <div class="choice-list">
                     <label
@@ -1263,7 +1443,12 @@
                     </ul>
                   {/if}
                 </fieldset>
-                <div class="filter-control metadata-control wide-control">
+                <div
+                  class="filter-control metadata-control wide-control"
+                  data-search-filter-key="execution_metadata"
+                  class:filter-group-highlighted={highlightedFilterKey ===
+                    "execution_metadata"}
+                >
                   <span class="control-label">Execution metadata</span>
                   <SearchMetadataEditor
                     bind:value={draftAdvanced.execution_metadata}
@@ -1356,10 +1541,35 @@
         </p>
       {:else if isFailed}
         <div class="state-message error-message" role="alert">
-          <p>Test results could not be loaded.</p>
-          <button class="retry-button" type="button" onclick={retry}
-            >Retry</button
-          >
+          {#if resultsFailure === "login-required"}
+            <p>You need to be logged in to search test results.</p>
+            <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
+            <a class="login-link" href={loginUrl}>Log in</a>
+          {:else if resultsFailure === "forbidden"}
+            <p>
+              You don't have permission to view these test results. Contact an
+              administrator if this is a mistake.
+            </p>
+            <button class="retry-button" type="button" onclick={retry}
+              >Retry</button
+            >
+          {:else if resultsFailure === "session-check"}
+            <p>
+              We couldn't verify your session. Check your connection and try
+              again.
+            </p>
+            <button class="retry-button" type="button" onclick={retry}
+              >Retry</button
+            >
+          {:else}
+            <p>
+              Test results could not be loaded. Check your connection and try
+              again.
+            </p>
+            <button class="retry-button" type="button" onclick={retry}
+              >Retry</button
+            >
+          {/if}
         </div>
       {:else if currentResponse}
         {#if rows.length === 0}
@@ -1687,6 +1897,34 @@
     border-color: var(--lp-color-brand-default, #06c);
     background: var(--lp-color-brand-default, #06c);
     color: var(--lp-color-text-inverted, #fff);
+  }
+
+  [data-search-filter-key] {
+    transition:
+      background-color 200ms ease,
+      box-shadow 200ms ease;
+  }
+
+  [data-search-filter-key].filter-group-highlighted {
+    background-color: var(--lp-color-background-active, #f3f3f3);
+    box-shadow:
+      0 0 0.25rem 0.125rem
+        color-mix(in srgb, var(--lp-color-brand-default, #06c) 45%, transparent),
+      0 0 1rem 0.375rem
+        color-mix(in srgb, var(--lp-color-brand-default, #06c) 24%, transparent);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-search-filter-key] {
+      transition: none;
+    }
+  }
+
+  .login-link {
+    display: inline-block;
+    margin-top: 0.25rem;
+    color: var(--lp-color-brand-default, #06c);
+    font-weight: 500;
   }
 
   .filter-control input:focus-visible,

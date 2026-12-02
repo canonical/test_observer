@@ -3,7 +3,19 @@
 
 import { flushSync, mount, unmount } from "svelte";
 import Page from "../src/routes/test-results/+page.svelte";
-import { requests, resetApi, setHandler } from "./test-results-api.js";
+import {
+  FetchError,
+  requests,
+  resetApi,
+  setHandler,
+} from "./test-results-api.js";
+import {
+  authChecks,
+  resetAuth,
+  restoreAuthFetch,
+  setAuthHandler,
+  userStore,
+} from "./test-results-user.js";
 import { pageProps } from "./test-results-runtime.svelte.js";
 
 /**
@@ -25,7 +37,19 @@ export function mountPage(target, data) {
   return component;
 }
 
-export { flushSync, requests, resetApi, setHandler, unmount as unmountPage };
+export {
+  FetchError,
+  authChecks,
+  flushSync,
+  requests,
+  resetApi,
+  resetAuth,
+  restoreAuthFetch,
+  setAuthHandler,
+  userStore,
+  setHandler,
+  unmount as unmountPage,
+};
 
 export {
   currentSearchUrl,

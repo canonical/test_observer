@@ -30,6 +30,10 @@ export type AuthStatus = "authenticated" | "unauthenticated" | "unknown";
 class UserStore {
   current = $state<User | null>(null);
   private sessionConfirmedAdmin = $state(false);
+  // Keep the last completed authorization result separately from the
+  // fail-closed value exposed while a refresh is pending. A later overlapping
+  // refresh must not mistake that temporary value for the settled baseline.
+  private settledSessionConfirmedAdmin = false;
   private refreshGeneration = 0;
 
   get isConfirmedAdmin(): boolean {
@@ -55,18 +59,35 @@ class UserStore {
   // preserved (so a transient failure doesn't falsely log the user out), but
   // callers must not treat that preserved value as proof of an active
   // session — branch on the returned status instead.
-  async refresh(fetch: typeof globalThis.fetch): Promise<AuthStatus> {
+  async refresh(
+    fetch: typeof globalThis.fetch,
+    signal?: AbortSignal,
+  ): Promise<AuthStatus> {
+    if (signal?.aborted) return "unknown";
     const generation = ++this.refreshGeneration;
+    const wasSessionConfirmedAdmin = this.settledSessionConfirmedAdmin;
     this.sessionConfirmedAdmin = false;
-    const result = await fetchMe(fetch);
+    const result = await fetchMe(fetch, signal);
     // A superseded response is not authorization evidence for its caller,
     // even though it is already prevented from updating the cached state.
     if (generation !== this.refreshGeneration) return "unknown";
+    if (signal?.aborted) {
+      // The cancelled caller cannot use this check as authorization evidence,
+      // and its temporary fail-closed state must not leak into newer pages.
+      this.sessionConfirmedAdmin = wasSessionConfirmedAdmin;
+      return "unknown";
+    }
     if (result.status === "authenticated") {
       this.current = result.user;
       this.sessionConfirmedAdmin = result.user.is_admin;
+      this.settledSessionConfirmedAdmin = result.user.is_admin;
     } else if (result.status === "unauthenticated") {
       this.current = null;
+      this.settledSessionConfirmedAdmin = false;
+    } else {
+      // An inconclusive, completed check fails closed. Unlike cancellation, it
+      // is the latest settled result and therefore replaces the old baseline.
+      this.settledSessionConfirmedAdmin = false;
     }
     // On "unknown", keep the cached profile for display, but the flag stays
     // false so stale admin status cannot expose mutation controls.
@@ -79,11 +100,15 @@ type MeResult =
   | { status: "unauthenticated" }
   | { status: "unknown" };
 
-const fetchMe = async (fetch: typeof globalThis.fetch): Promise<MeResult> => {
+const fetchMe = async (
+  fetch: typeof globalThis.fetch,
+  signal?: AbortSignal,
+): Promise<MeResult> => {
   try {
     const response = await fetch(`${getApiRoot()}/v1/users/me`, {
       credentials: "include",
       headers: { "X-CSRF-Token": "1" },
+      signal,
     });
     if (response.ok) {
       // With REQUIRE_AUTHENTICATION=false the backend returns 200 with a null
