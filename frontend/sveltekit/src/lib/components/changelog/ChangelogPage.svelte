@@ -6,16 +6,19 @@
   import { page } from "$app/state";
   import { resolve } from "$app/paths";
   import { FetchError } from "$lib/api/client";
+  import { familyDetailRoute } from "$lib/families";
   import { fetchChangelog } from "$lib/api/changelog";
   import { getApiRoot } from "$lib/config";
   import { userStore } from "$lib/stores/user.svelte";
-  import type { Family } from "$lib/types";
-  import type { AuditHistoryResponse } from "$lib/types/openapi";
+  import type {
+    AuditHistoryResponse,
+    FamilyResponse,
+  } from "$lib/types/openapi";
   import { pageOffset } from "$lib/utils/changelog";
   import ChangelogTable from "./ChangelogTable.svelte";
 
   interface Props {
-    family: Family;
+    family: FamilyResponse;
     artefactId: number;
     reviewId?: number;
   }
@@ -26,14 +29,14 @@
   >("loading");
   let retry = $state(0);
   const offset = $derived(pageOffset(page.url.searchParams.get("page")));
-  const back = $derived(resolve(`${family.name}/${artefactId}`));
+  const back = $derived(resolve(familyDetailRoute(family, artefactId)));
   const loginUrl = $derived(
     `${getApiRoot()}/v1/auth/saml/login?return_to=${encodeURIComponent(page.url.href)}`,
   );
 
   $effect(() => {
     const id = artefactId;
-    const expectedFamily = family.api_name;
+    const expectedFamily = family.name;
     const review = reviewId;
     const requestedOffset = offset;
     void retry;

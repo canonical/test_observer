@@ -12,6 +12,7 @@
   import ReviewersAvatars from "$lib/components/dashboard/ReviewersAvatars.svelte";
   import { page } from "$app/state";
   import { resolve } from "$app/paths";
+  import { familyDetailRoute } from "$lib/families";
   import type { ArtefactEnvironment } from "$lib/types/artefact-page";
   import type { ArtefactPageStore } from "$lib/stores/artefact-page.svelte";
   import { parsePositiveSafeInteger } from "$lib/utils/artefact-filters";
@@ -109,7 +110,7 @@
       <a
         class="env-changelog-link"
         href={resolve(
-          `${familyName}/${artefactId}/environments/${env.review.id}/changelog`,
+          `${familyDetailRoute({ name: familyName }, artefactId)}/environments/${env.review.id}/changelog`,
         )}>View review changelog</a
       >
     {/if}

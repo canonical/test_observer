@@ -75,7 +75,7 @@
     />
     <a
       class="changelog-link"
-      href={resolve(`${family.name}/${artefact.id}/changelog`)}>Changelog</a
+      href={resolve(`${familyDetailRoute(family, artefact.id)}/changelog`)}>Changelog</a
     >
     {#if dueDate}
       <span class="due-date">Due {dueDate}</span>

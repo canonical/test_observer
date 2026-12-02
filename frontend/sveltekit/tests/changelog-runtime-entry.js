@@ -9,14 +9,7 @@ export function mountPage(target) {
   return mount(ChangelogPage, {
     target,
     props: {
-      family: {
-        name: "items",
-        api_name: "generic",
-        friendly_name: "Items",
-        stages: [],
-        columns: [],
-        filters: [],
-      },
+      family: { name: "items" },
       artefactId: 3,
     },
   });

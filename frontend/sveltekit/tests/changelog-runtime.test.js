@@ -29,7 +29,7 @@ before(async () => {
             },
             load(id) {
               if (id === "\0mock:$app/state")
-                return 'export const page = { url: new URL("https://example.test/base/items/3/changelog") };';
+                return 'export const page = { url: new URL("https://example.test/base/family/items/3/changelog") };';
               if (id === "\0mock:$app/paths")
                 return 'export const resolve = (path) => "/base/" + path.replace(/^\\//, "");';
             },
@@ -47,7 +47,7 @@ before(async () => {
   const bundle = result[0].output.find((item) => item.type === "chunk");
   assert.ok(bundle);
   browserWindow = new Window({
-    url: "https://example.test/base/items/3/changelog",
+    url: "https://example.test/base/family/items/3/changelog",
   });
   for (const name of [
     "window",
@@ -107,7 +107,7 @@ void test("loading, authorization, error and retry states stay distinct", async 
     if (mode === "error") return new Response(null, { status: 500 });
     if (url.includes("/audit/"))
       return Response.json({ entries: [], count: 0, limit: 50, offset: 0 });
-    return Response.json({ family: "generic" });
+    return Response.json({ family: "items" });
   };
   // @ts-expect-error Happy DOM's element differs from the DOM lib type.
   const component = harness.mountPage(target);
@@ -144,7 +144,7 @@ void test("loading, authorization, error and retry states stay distinct", async 
   await waitFor("No changelog entries");
   assert.equal(
     target.querySelector("a")?.getAttribute("href"),
-    "/base/items/3",
+    "/base/family/items/3",
   );
   await harness.unmount(error);
   target.remove();

@@ -402,7 +402,10 @@ void test("sidebar toggle names its action in both states", async () => {
     const changelogLink = target.querySelector(
       ".artefact-header .header-top a.changelog-link",
     );
-    assert.equal(changelogLink?.getAttribute("href"), "snaps/1/changelog");
+    assert.equal(
+      changelogLink?.getAttribute("href"),
+      "family/snap/1/changelog",
+    );
     assert.equal(target.querySelector(".sidebar a[href$='/changelog']"), null);
     toggle.dispatchEvent(
       new browserWindow.MouseEvent("click", { bubbles: true }),
@@ -1373,7 +1376,9 @@ void test("successful empty and partial reviews preserve every build execution w
           const changelogLink = doc.querySelector('a[href$="/changelog"]');
           assert.match(
             changelogLink?.getAttribute("href") ?? "",
-            new RegExp(`/snaps/1/environments/${env.review.id}/changelog$`),
+            new RegExp(
+              `family/snaps/1/environments/${env.review.id}/changelog$`,
+            ),
           );
           assert.equal(changelogLink?.closest("summary"), null);
           assert.match(body, /env-checkbox/);
