@@ -399,6 +399,14 @@ void test("sidebar toggle names its action in both states", async () => {
     assert.equal(toggle.getAttribute("aria-label"), "Hide sidebar");
     assert.equal(toggle.getAttribute("aria-pressed"), "true");
     assert.ok(target.querySelector(".sidebar"));
+    const changelogLink = target.querySelector(
+      ".artefact-header .header-top a.changelog-link",
+    );
+    assert.equal(
+      changelogLink?.getAttribute("href"),
+      "family/snap/1/changelog",
+    );
+    assert.equal(target.querySelector(".sidebar a[href$='/changelog']"), null);
     toggle.dispatchEvent(
       new browserWindow.MouseEvent("click", { bubbles: true }),
     );
@@ -1246,6 +1254,7 @@ void test("environment review 403 preserves accessible artefact executions", asy
         env: store.allEnvironments[0],
         store,
         artefactId: 1,
+        familyName: "snaps",
       },
     }).body;
     assert.match(environmentBody, /accessible environment/);
@@ -1358,10 +1367,20 @@ void test("successful empty and partial reviews preserve every build execution w
       );
       for (const env of store.allEnvironments) {
         const body = render(EnvironmentExpandable, {
-          props: { env, store, artefactId: 1 },
+          props: { env, store, artefactId: 1, familyName: "snaps" },
         }).body;
         assert.match(body, new RegExp(env.name));
         if (env.review) {
+          const doc = new Window().document;
+          doc.body.innerHTML = body;
+          const changelogLink = doc.querySelector('a[href$="/changelog"]');
+          assert.match(
+            changelogLink?.getAttribute("href") ?? "",
+            new RegExp(
+              `family/snaps/1/environments/${env.review.id}/changelog$`,
+            ),
+          );
+          assert.equal(changelogLink?.closest("summary"), null);
           assert.match(body, /env-checkbox/);
           assert.match(body, /<button class="trigger/);
         } else {

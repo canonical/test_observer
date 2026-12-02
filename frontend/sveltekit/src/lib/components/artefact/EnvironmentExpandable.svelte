@@ -11,6 +11,8 @@
   import TestPlanExpandable from "./TestPlanExpandable.svelte";
   import ReviewersAvatars from "$lib/components/dashboard/ReviewersAvatars.svelte";
   import { page } from "$app/state";
+  import { resolve } from "$app/paths";
+  import { familyDetailRoute } from "$lib/families";
   import type { ArtefactEnvironment } from "$lib/types/artefact-page";
   import type { ArtefactPageStore } from "$lib/stores/artefact-page.svelte";
   import { parsePositiveSafeInteger } from "$lib/utils/artefact-filters";
@@ -19,9 +21,10 @@
     env: ArtefactEnvironment;
     store: ArtefactPageStore;
     artefactId: number;
+    familyName: string;
   }
 
-  let { env, store, artefactId }: Props = $props();
+  let { env, store, artefactId, familyName }: Props = $props();
 
   const selected = $derived(
     env.review !== null && store.isSelected(env.review.id),
@@ -86,7 +89,8 @@
         <ReviewersAvatars
           reviewers={env.review.reviewers}
           allEnvironmentReviewsCount={1}
-          completedEnvironmentReviewsCount={env.review.review_decision.length > 0
+          completedEnvironmentReviewsCount={env.review.review_decision.length >
+          0
             ? 1
             : 0}
         />
@@ -102,6 +106,14 @@
   {/snippet}
 
   <div class="env-content">
+    {#if env.review}
+      <a
+        class="env-changelog-link"
+        href={resolve(
+          `${familyDetailRoute({ name: familyName }, artefactId)}/environments/${env.review.id}/changelog`,
+        )}>View review changelog</a
+      >
+    {/if}
     <EnvironmentIssuesExpandable environmentName={env.name} {store} />
     {#each planGroups as [planName, runs] (planName)}
       <TestPlanExpandable
@@ -143,5 +155,11 @@
   .env-content {
     display: flex;
     flex-direction: column;
+  }
+
+  .env-changelog-link {
+    align-self: flex-start;
+    margin-bottom: 8px;
+    font-size: 0.875rem;
   }
 </style>
