@@ -24,14 +24,7 @@ export function mountDetail(target, reviewId) {
   return mount(ChangelogDetailPage, {
     target,
     props: {
-      family: {
-        name: "items",
-        api_name: "generic",
-        friendly_name: "Items",
-        stages: [],
-        columns: [],
-        filters: [],
-      },
+      family: { name: "items" },
       artefactId: 3,
       reviewId,
       auditId: 12,
@@ -45,14 +38,7 @@ export function mountReactiveDetail(target) {
   const component = mount(ChangelogDetailPage, {
     target,
     props: {
-      family: {
-        name: "items",
-        api_name: "generic",
-        friendly_name: "Items",
-        stages: [],
-        columns: [],
-        filters: [],
-      },
+      family: { name: "items" },
       artefactId: 3,
       get auditId() {
         return state.get("auditId") ?? 12;

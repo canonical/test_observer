@@ -9,8 +9,10 @@
   import { fetchChangelogEntry } from "$lib/api/changelog";
   import { getApiRoot } from "$lib/config";
   import { userStore } from "$lib/stores/user.svelte";
-  import type { Family } from "$lib/types";
-  import type { AuditDetailResponse } from "$lib/types/openapi";
+  import type {
+    AuditDetailResponse,
+    FamilyResponse,
+  } from "$lib/types/openapi";
   import {
     changelogPath,
     operationLabel,
@@ -19,7 +21,7 @@
   import AuditJsonButton from "./AuditJsonButton.svelte";
 
   interface Props {
-    family: Family;
+    family: FamilyResponse;
     artefactId: number;
     reviewId?: number;
     auditId: number;
@@ -31,7 +33,7 @@
   >("loading");
   let retry = $state(0);
   const back = $derived(
-    resolve(changelogPath(family.name, artefactId, reviewId)),
+    resolve(changelogPath(family, artefactId, reviewId)),
   );
   const loginUrl = $derived(
     `${getApiRoot()}/v1/auth/saml/login?return_to=${encodeURIComponent(page.url.href)}`,
@@ -39,7 +41,7 @@
 
   $effect(() => {
     const id = artefactId;
-    const expectedFamily = family.api_name;
+    const expectedFamily = family.name;
     const review = reviewId;
     const audit = auditId;
     void retry;

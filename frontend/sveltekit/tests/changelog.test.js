@@ -91,14 +91,14 @@ void test("table renders entries, empty pages and pagination", () => {
   const props = {
     history,
     url,
-    detailBase: "/wip/items/3/changelog",
+    detailBase: "/wip/family/items/3/changelog",
     artefactId: 3,
   };
   const html = render(Table, { props }).body;
   assert.match(html, /Updated/);
   assert.match(html, /Alice \(user\)/);
   assert.match(html, /href="\/base\/changelog"/);
-  assert.match(html, /href="\/wip\/items\/3\/changelog\/1"/);
+  assert.match(html, /href="\/wip\/family\/items\/3\/changelog\/1"/);
   assert.match(
     html,
     /<button[^>]*aria-label="Open JSON for audit entry 1"[^>]*>JSON<\/button>/,
@@ -106,11 +106,14 @@ void test("table renders entries, empty pages and pagination", () => {
   const review = render(Table, {
     props: {
       ...props,
-      detailBase: "/wip/items/3/environments/8/changelog",
+      detailBase: "/wip/family/items/3/environments/8/changelog",
       reviewId: 8,
     },
   }).body;
-  assert.match(review, /href="\/wip\/items\/3\/environments\/8\/changelog\/1"/);
+  assert.match(
+    review,
+    /href="\/wip\/family\/items\/3\/environments\/8\/changelog\/1"/,
+  );
   assert.match(
     review,
     /<button[^>]*aria-label="Open JSON for audit entry 1"[^>]*>JSON<\/button>/,
@@ -181,28 +184,34 @@ void test("snapshot formatting and changelog paths preserve values", () => {
     ),
     ["null", "false", "0", "", "text", "[1,null]", '{"a":true}', "undefined"],
   );
-  assert.equal(changelogPath("items", 3, undefined), "items/3/changelog");
   assert.equal(
-    changelogPath("items", 3, 8),
-    "items/3/environments/8/changelog",
+    changelogPath({ name: "items" }, 3, undefined),
+    "family/items/3/changelog",
+  );
+  assert.equal(
+    changelogPath({ name: "items" }, 3, 8),
+    "family/items/3/environments/8/changelog",
   );
 });
 
 void test("detail routes reject invalid identifiers and unknown families", async () => {
   for (const [path, review] of [
-    ["/src/routes/[family]/[artefactId]/changelog/[auditId]/+page.ts", false],
     [
-      "/src/routes/[family]/[artefactId]/environments/[reviewId]/changelog/[auditId]/+page.ts",
+      "/src/routes/family/[family]/[artefactId]/changelog/[auditId]/+page.ts",
+      false,
+    ],
+    [
+      "/src/routes/family/[family]/[artefactId]/environments/[reviewId]/changelog/[auditId]/+page.ts",
       true,
     ],
   ]) {
     const { load } =
-      /** @type {{load: (input: {parent: () => Promise<{artefactFamilies: {name: string, api_name: string}[]}>, params: {family: string, artefactId: string, reviewId: string, auditId: string}}) => Promise<{auditId: number, reviewId?: number}>}} */ (
+      /** @type {{load: (input: {parent: () => Promise<{artefactFamilies: {name: string}[]}>, params: {family: string, artefactId: string, reviewId: string, auditId: string}}) => Promise<{auditId: number, reviewId?: number}>}} */ (
         await vite.ssrLoadModule(/** @type {string} */ (path))
       );
     const parent = async () => {
       await Promise.resolve();
-      return { artefactFamilies: [{ name: "items", api_name: "generic" }] };
+      return { artefactFamilies: [{ name: "items" }] };
     };
     const params = {
       family: "items",

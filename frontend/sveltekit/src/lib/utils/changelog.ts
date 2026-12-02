@@ -1,5 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Canonical Ltd.
 // SPDX-License-Identifier: Apache-2.0
+import { familyDetailRoute } from "$lib/families";
+import type { FamilyResponse } from "$lib/types/openapi";
 
 export const PAGE_SIZE = 50;
 
@@ -10,11 +12,11 @@ export function auditPath(id: number, review: number | undefined): string {
 }
 
 export function changelogPath(
-  family: string,
+  family: FamilyResponse,
   id: number,
   review: number | undefined,
 ): string {
-  const artefact = `${family}/${id}`;
+  const artefact = familyDetailRoute(family, id);
   return review === undefined
     ? `${artefact}/changelog`
     : `${artefact}/environments/${review}/changelog`;

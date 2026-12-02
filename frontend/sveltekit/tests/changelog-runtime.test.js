@@ -186,7 +186,7 @@ void test("detail shows auth, missing and retry states and renders a snapshot", 
         },
       });
     }
-    return Response.json({ family: "generic" });
+    return Response.json({ family: "items" });
   };
   /** @param {string} text */
   const waitFor = async (text) => {
@@ -218,7 +218,7 @@ void test("detail shows auth, missing and retry states and renders a snapshot", 
   await waitFor("Alice (user)");
   assert.equal(
     target.querySelector("a")?.getAttribute("href"),
-    "/base/items/3/environments/8/changelog",
+    "/base/family/items/3/environments/8/changelog",
   );
   assert.ok(
     [...target.querySelectorAll("button")].some(
@@ -267,7 +267,7 @@ void test("detail ignores a response for a previous audit ID", async () => {
       });
     if (url.endsWith("/audit/artefacts/3/13"))
       return Promise.resolve(makeEntry(13));
-    return Promise.resolve(Response.json({ family: "generic" }));
+    return Promise.resolve(Response.json({ family: "items" }));
   };
   // @ts-expect-error Happy DOM's element differs from the DOM lib type.
   const { component, setAuditId } = harness.mountReactiveDetail(target);
@@ -370,7 +370,7 @@ void test("JSON actions use authenticated requests, handle failures and release 
           : input.url;
     requests.push({ url, options });
     if (url.endsWith("/environment-reviews")) return Response.json([{ id: 8 }]);
-    if (!url.includes("/audit/")) return Response.json({ family: "generic" });
+    if (!url.includes("/audit/")) return Response.json({ family: "items" });
     if (url.includes("?limit="))
       return Response.json({
         entries: [entry],

@@ -31,7 +31,7 @@
   const offset = $derived(pageOffset(page.url.searchParams.get("page")));
   const back = $derived(resolve(familyDetailRoute(family, artefactId)));
   const detailBase = $derived(
-    resolve(changelogPath(family.name, artefactId, reviewId)),
+    resolve(changelogPath(family, artefactId, reviewId)),
   );
   const loginUrl = $derived(
     `${getApiRoot()}/v1/auth/saml/login?return_to=${encodeURIComponent(page.url.href)}`,
