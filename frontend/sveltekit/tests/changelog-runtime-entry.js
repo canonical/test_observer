@@ -4,6 +4,7 @@ import { mount, unmount, flushSync } from "svelte";
 import { SvelteMap } from "svelte/reactivity";
 import ChangelogPage from "../src/lib/components/changelog/ChangelogPage.svelte";
 import ChangelogDetailPage from "../src/lib/components/changelog/ChangelogDetailPage.svelte";
+import AuditJsonButton from "../src/lib/components/changelog/AuditJsonButton.svelte";
 
 export { flushSync, unmount };
 /** @param {Element} target @param {number | undefined} reviewId */
@@ -52,6 +53,24 @@ export function mountReactiveDetail(target) {
         columns: [],
         filters: [],
       },
+      artefactId: 3,
+      get auditId() {
+        return state.get("auditId") ?? 12;
+      },
+    },
+  });
+  return {
+    component,
+    setAuditId: (/** @type {number} */ id) => state.set("auditId", id),
+  };
+}
+
+/** @param {Element} target */
+export function mountReactiveJsonButton(target) {
+  const state = new SvelteMap([["auditId", 12]]);
+  const component = mount(AuditJsonButton, {
+    target,
+    props: {
       artefactId: 3,
       get auditId() {
         return state.get("auditId") ?? 12;

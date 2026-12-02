@@ -3,7 +3,6 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <script lang="ts">
-  import { onDestroy } from "svelte";
   import { fetchApi } from "$lib/api/client";
   import { auditPath } from "$lib/utils/changelog";
 
@@ -17,9 +16,21 @@
   let error = $state("");
   let pending: { tab: Window; controller: AbortController } | undefined;
 
-  onDestroy(() => {
-    pending?.controller.abort();
-    pending?.tab.close();
+  function cancelPending() {
+    if (!pending) return;
+    pending.controller.abort();
+    pending.tab.close();
+    pending = undefined;
+    loading = false;
+  }
+
+  // Abandon any in-flight request when the audit entry changes or on destroy.
+  $effect(() => {
+    void [artefactId, reviewId, auditId];
+    return () => {
+      cancelPending();
+      error = "";
+    };
   });
 
   async function openJson() {
@@ -45,6 +56,7 @@
         `/audit/${auditPath(artefactId, reviewId)}/${auditId}`,
         { signal: controller.signal },
       );
+      if (controller.signal.aborted) return;
       if (!response.ok) {
         error =
           response.status === 401 || response.status === 403
@@ -69,9 +81,11 @@
         error = "Could not open JSON. Please try again.";
     } finally {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
-      if (error || controller.signal.aborted) tab.close();
-      pending = undefined;
-      loading = false;
+      if (pending?.controller === controller) {
+        if (error) tab.close();
+        pending = undefined;
+        loading = false;
+      }
     }
   }
 </script>

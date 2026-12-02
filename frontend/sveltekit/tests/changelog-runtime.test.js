@@ -498,3 +498,106 @@ void test("JSON actions use authenticated requests, handle failures and release 
     target.remove();
   }
 });
+
+void test("JSON action abandons a pending request when the audit ID changes", async () => {
+  const target = browserWindow.document.createElement("div");
+  browserWindow.document.body.append(target);
+  const originalOpen = Object.getOwnPropertyDescriptor(browserWindow, "open");
+  const originalCreate = Object.getOwnPropertyDescriptor(
+    URL,
+    "createObjectURL",
+  );
+  /** @type {{url: string, signal: AbortSignal | null | undefined, resolve: (value: Response) => void}[]} */
+  const requests = [];
+  /** @type {{closed: number, navigated: string[]}[]} */
+  const tabs = [];
+  browserWindow.open = /** @type {typeof browserWindow.open} */ (
+    /** @type {unknown} */ (
+      () => {
+        /** @type {{closed: number, navigated: string[]}} */
+        const tab = { closed: 0, navigated: [] };
+        tabs.push(tab);
+        return {
+          opener: window,
+          closed: false,
+          close: () => tab.closed++,
+          location: {
+            replace: (/** @type {string} */ url) => tab.navigated.push(url),
+          },
+        };
+      }
+    )
+  );
+  URL.createObjectURL = () => `blob:test-${tabs.length}`;
+  globalThis.fetch = (input, options) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    return new Promise((resolve) => {
+      requests.push({ url, signal: options?.signal, resolve });
+    });
+  };
+  /** @param {() => boolean} condition */
+  const waitFor = async (condition) => {
+    for (let i = 0; i < 50 && !condition(); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      harness.flushSync();
+    }
+    assert.ok(condition(), target.textContent);
+  };
+  const button = () => {
+    const found = target.querySelector("button");
+    assert.ok(found);
+    return found;
+  };
+  try {
+    const { component, setAuditId } =
+      // @ts-expect-error Happy DOM's element differs from the DOM lib type.
+      harness.mountReactiveJsonButton(target);
+    harness.flushSync();
+    button().click();
+    harness.flushSync();
+    await waitFor(() => requests.length === 1);
+    assert.match(requests[0].url, /\/audit\/artefacts\/3\/12$/);
+    assert.ok(button().disabled);
+
+    setAuditId(13);
+    harness.flushSync();
+    assert.ok(requests[0].signal?.aborted);
+    assert.equal(tabs[0].closed, 1);
+    assert.ok(!button().disabled);
+    assert.doesNotMatch(target.textContent, /Loading JSON/);
+
+    button().click();
+    harness.flushSync();
+    await waitFor(() => requests.length === 2);
+    assert.match(requests[1].url, /\/audit\/artefacts\/3\/13$/);
+    requests[0].resolve(Response.json({ id: 12 }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    harness.flushSync();
+    assert.deepEqual(tabs[0].navigated, []);
+    assert.equal(tabs[0].closed, 1);
+    assert.equal(tabs[1].closed, 0);
+    assert.ok(button().disabled);
+    assert.match(target.textContent, /Loading JSON/);
+    assert.equal(target.querySelector('[role="alert"]'), null);
+
+    await harness.unmount(component);
+    assert.ok(requests[1].signal?.aborted);
+    assert.equal(tabs[1].closed, 1);
+    requests[1].resolve(Response.json({ id: 13 }));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(tabs[1].navigated, []);
+  } finally {
+    if (originalOpen)
+      Object.defineProperty(browserWindow, "open", originalOpen);
+    else Reflect.deleteProperty(browserWindow, "open");
+    if (originalCreate)
+      Object.defineProperty(URL, "createObjectURL", originalCreate);
+    else Reflect.deleteProperty(URL, "createObjectURL");
+    target.remove();
+  }
+});
