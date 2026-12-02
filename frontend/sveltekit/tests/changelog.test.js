@@ -176,8 +176,10 @@ void test("detail fetch checks membership and selects the audit endpoint", async
 
 void test("snapshot formatting and changelog paths preserve values", () => {
   assert.deepEqual(
-    [null, false, 0, "", "text", [1, null], { a: true }].map(snapshotValue),
-    ["null", "false", "0", "", "text", "[1,null]", '{"a":true}'],
+    [null, false, 0, "", "text", [1, null], { a: true }, undefined].map(
+      snapshotValue,
+    ),
+    ["null", "false", "0", "", "text", "[1,null]", '{"a":true}', "undefined"],
   );
   assert.equal(changelogPath("items", 3, undefined), "items/3/changelog");
   assert.equal(

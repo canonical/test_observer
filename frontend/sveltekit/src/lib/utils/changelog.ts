@@ -21,7 +21,10 @@ export function changelogPath(
 }
 
 export function snapshotValue(value: unknown): string {
-  return typeof value === "string" ? value : JSON.stringify(value);
+  if (typeof value === "string") return value;
+  // JSON.stringify returns undefined for undefined, functions and symbols.
+  const json = JSON.stringify(value) as string | undefined;
+  return json ?? String(value);
 }
 
 export function pageOffset(value: string | null): number {
