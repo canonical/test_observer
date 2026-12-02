@@ -1368,10 +1368,14 @@ void test("successful empty and partial reviews preserve every build execution w
         }).body;
         assert.match(body, new RegExp(env.name));
         if (env.review) {
+          const doc = new Window().document;
+          doc.body.innerHTML = body;
+          const changelogLink = doc.querySelector('a[href$="/changelog"]');
           assert.match(
-            body,
-            new RegExp(`/snaps/1/environments/${env.review.id}/changelog`),
+            changelogLink?.getAttribute("href") ?? "",
+            new RegExp(`/snaps/1/environments/${env.review.id}/changelog$`),
           );
+          assert.equal(changelogLink?.closest("summary"), null);
           assert.match(body, /env-checkbox/);
           assert.match(body, /<button class="trigger/);
         } else {

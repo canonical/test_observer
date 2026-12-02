@@ -97,12 +97,6 @@
       <span class="spacer"></span>
       <!-- stop clicks on the review button from toggling the expandable -->
       {#if env.review}
-        <a
-          href={resolve(
-            `${familyName}/${artefactId}/environments/${env.review.id}/changelog`,
-          )}
-          onclick={(e) => e.stopPropagation()}>Changelog</a
-        >
         <span role="none" onclick={(e) => e.stopPropagation()}>
           <EnvironmentReviewButton review={env.review} {store} {artefactId} />
         </span>
@@ -111,6 +105,14 @@
   {/snippet}
 
   <div class="env-content">
+    {#if env.review}
+      <a
+        class="env-changelog-link"
+        href={resolve(
+          `${familyName}/${artefactId}/environments/${env.review.id}/changelog`,
+        )}>View review changelog</a
+      >
+    {/if}
     <EnvironmentIssuesExpandable environmentName={env.name} {store} />
     {#each planGroups as [planName, runs] (planName)}
       <TestPlanExpandable
@@ -152,5 +154,11 @@
   .env-content {
     display: flex;
     flex-direction: column;
+  }
+
+  .env-changelog-link {
+    align-self: flex-start;
+    margin-bottom: 8px;
+    font-size: 0.875rem;
   }
 </style>
