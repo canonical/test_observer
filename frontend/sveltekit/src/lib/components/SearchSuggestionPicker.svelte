@@ -201,8 +201,7 @@
   }
 
   function navigateSuggestions(event: KeyboardEvent) {
-    if (!selection || (event.key !== "ArrowDown" && event.key !== "ArrowUp"))
-      return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const buttons =
       suggestionList?.querySelectorAll<HTMLButtonElement>("button");
     if (!buttons?.length) return;
@@ -240,6 +239,7 @@
       rows={[1, 8]}
       aria-describedby={`${id}-hint`}
       bind:value={query}
+      onkeydown={navigateSuggestions}
     />
     <p id={`${id}-hint`} class="hint">
       Search by name, or enter one ID per line.

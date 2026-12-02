@@ -2646,6 +2646,127 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
 
 for (const { label, field, endpoint, payload } of [
   {
+    label: "Issues",
+    field: "issues",
+    endpoint: "issues",
+    payload: {
+      issues: [
+        { id: 11, title: "First" },
+        { id: 12, title: "Second" },
+      ],
+    },
+  },
+  {
+    label: "Reviewers",
+    field: "reviewer_ids",
+    endpoint: "users",
+    payload: {
+      users: [
+        { id: 11, name: "First" },
+        { id: 12, name: "Second" },
+      ],
+    },
+  },
+]) {
+  void test(`${label} ID suggestions support arrow navigation without blocking exact entry`, async () => {
+    assert.ok(harness);
+    const window = browserWindow;
+    assert.ok(window);
+    harness.resetApi();
+    harness.resetSearchUrl("http://localhost/test-results");
+    harness.setHandler((path) =>
+      Promise.resolve(path.startsWith(`${endpoint}?`) ? payload : makePage([])),
+    );
+    const { component, target } = mountInDocument();
+    await settlePromises();
+    openFilterDrawer(target);
+    await settlePromises();
+
+    const mode = target.querySelector(`select[name="${field}-mode"]`);
+    assert.ok(mode instanceof window.HTMLSelectElement);
+    mode.value = "ids";
+    dispatchBrowserEvent(mode, "change");
+    await settlePromises();
+
+    const picker = target.querySelector(`[data-suggestion-field="${field}"]`);
+    assert.ok(picker);
+    const input = picker.querySelector("textarea");
+    assert.ok(input);
+    /** @param {import("happy-dom").HTMLElement} element @param {string} key */
+    const press = (element, key) =>
+      element.dispatchEvent(
+        new window.KeyboardEvent("keydown", {
+          key,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+
+    input.focus();
+    input.value = "match";
+    dispatchBrowserEvent(input, "input");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settlePromises();
+    const [first, second] = picker.querySelectorAll(
+      'ul[aria-label$="suggestions"] button',
+    );
+    assert.ok(first instanceof window.HTMLButtonElement);
+    assert.ok(second instanceof window.HTMLButtonElement);
+    assert.equal(
+      press(input, "Enter"),
+      true,
+      "textarea Enter keeps its default action",
+    );
+    for (const [from, key, to] of /** @type {const} */ ([
+      [input, "ArrowDown", first],
+      [first, "ArrowDown", second],
+      [second, "ArrowUp", first],
+      [first, "ArrowUp", input],
+      [input, "ArrowDown", first],
+      [first, "ArrowDown", second],
+    ])) {
+      assert.equal(press(from, key), false, `${key} should be handled`);
+      assert.equal(target.ownerDocument.activeElement, to);
+    }
+    assert.equal(
+      press(second, "Enter"),
+      true,
+      "button Enter keeps its default action",
+    );
+    // Happy DOM does not synthesize the native click from a keyboard event.
+    second.click();
+    await settlePromises();
+    assert.equal(target.ownerDocument.activeElement, input);
+    assert.equal(input.value, "");
+
+    input.value = "42\n43";
+    dispatchBrowserEvent(input, "input");
+    await settlePromises();
+    assert.equal(picker.querySelector('ul[aria-label$="suggestions"]'), null);
+    assert.equal(
+      press(input, "ArrowDown"),
+      true,
+      "no options: preserve caret movement",
+    );
+    assert.equal(
+      press(input, "ArrowUp"),
+      true,
+      "no options: preserve caret movement",
+    );
+    assert.equal(target.ownerDocument.activeElement, input);
+    clickButton(picker, 'button[type="button"]');
+    clickButton(target, '.filter-actions button[type="submit"]');
+    await settlePromises();
+    assert.deepEqual(
+      new URL(harness.currentSearchUrl()).searchParams.getAll(field),
+      ["12", "42", "43"],
+    );
+    await unmountFromDocument(component, target);
+  });
+}
+
+for (const { label, field, endpoint, payload } of [
+  {
     label: "Artefact",
     field: "artefacts",
     endpoint: "artefacts/search",
