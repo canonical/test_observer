@@ -147,20 +147,18 @@
     <ul>
       {#each conditions as condition (condition.key)}
         <li>
-          <button
+          <Chip
             class="chip-button"
-            type="button"
+            lead={condition.label}
+            value={condition.summary}
+            density="dense"
             aria-label={`Open ${condition.label} filter: ${condition.fullValue}`}
             title={`${condition.label}: ${condition.fullValue}`}
-            onclick={(event) => onselect(condition.key, event.currentTarget)}
-          >
-            <Chip
-              lead={condition.label}
-              value={condition.summary}
-              readonly
-              density="dense"
-            />
-          </button>
+            onclick={(event) => {
+              if (event.currentTarget instanceof HTMLButtonElement)
+                onselect(condition.key, event.currentTarget);
+            }}
+          />
         </li>
       {/each}
     </ul>
@@ -191,12 +189,15 @@
 
   li {
     max-width: min(24rem, 100%);
-    overflow: hidden;
+    min-width: 0;
   }
 
-  li :global(.chip) {
+  li :global(.chip-button) {
     box-sizing: border-box;
     max-width: 100%;
+    --lp-color-background-secondary-context: var(
+      --lp-color-background-neutral-default
+    );
   }
 
   li :global(.value) {
@@ -206,23 +207,7 @@
     white-space: nowrap;
   }
 
-  .chip-button {
-    display: block;
-    max-width: 100%;
-    padding: 0;
-    border: 0;
-    border-radius: 0.25rem;
-    color: inherit;
-    background: transparent;
-    font: inherit;
-    cursor: pointer;
-  }
-
-  .chip-button:hover {
-    background: var(--lp-color-background-hover);
-  }
-
-  .chip-button:focus-visible {
+  li :global(.chip-button:focus-visible) {
     outline: 2px solid var(--lp-color-border-focus);
     outline-offset: 2px;
   }
