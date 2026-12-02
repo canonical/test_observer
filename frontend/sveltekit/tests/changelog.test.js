@@ -101,6 +101,10 @@ void test("table renders entries, empty pages and pagination", () => {
   assert.match(html, /href="\/wip\/family\/items\/3\/changelog\/1"/);
   assert.match(
     html,
+    /<a[^>]*aria-label="Open detail for audit entry 1"[^>]*>Detail<\/a>/,
+  );
+  assert.match(
+    html,
     /<button[^>]*aria-label="Open JSON for audit entry 1"[^>]*>JSON<\/button>/,
   );
   const review = render(Table, {

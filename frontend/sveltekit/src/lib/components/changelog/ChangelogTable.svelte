@@ -50,7 +50,11 @@
               <td>
                 <div class="actions">
                   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-                  <a href={`${detailBase}/${entry.id}`}>Detail</a>
+                  <a
+                    href={`${detailBase}/${entry.id}`}
+                    aria-label={`Open detail for audit entry ${String(entry.id)}`}
+                    >Detail</a
+                  >
                   <AuditJsonButton {artefactId} {reviewId} auditId={entry.id} />
                 </div>
               </td>
