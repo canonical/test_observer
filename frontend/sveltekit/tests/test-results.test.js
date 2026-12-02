@@ -3843,6 +3843,14 @@ void test("attachment rule on a compatible zero-result applied query persists in
         ?.textContent ?? "",
       /also matches future results/,
     );
+    assert.match(
+      target.querySelector(".issue-reference-help")?.textContent ?? "",
+      /GitHub:.*Jira:.*Launchpad:/s,
+    );
+    assert.equal(
+      target.querySelector(".attachment-rule-review dd")?.textContent.trim(),
+      "(empty stage)",
+    );
     await chooseIssue42(target);
     bulkButton(target, "Create enabled rule").click();
     await settlePromises();
@@ -3866,6 +3874,55 @@ void test("attachment rule on a compatible zero-result applied query persists in
       target.querySelector(".bulk-message")?.textContent ?? "",
       /rule #12 created/,
     );
+  } finally {
+    await unmountFromDocument(component, target);
+  }
+});
+
+void test("attachment rule picker allows existing issues without issue creation permission", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl(
+    "http://localhost/test-results?artefacts=one&artefacts=two%2C%20candidate",
+  );
+  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+    permissions: ["view_issue", "change_attachment_rule"],
+  });
+  harness.setHandler((path) =>
+    Promise.resolve(
+      path === "issues/42"
+        ? { id: 42, title: "Local issue" }
+        : path.startsWith("issues?")
+          ? { issues: [] }
+          : makePage([]),
+    ),
+  );
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    bulkButton(target, "Create Attachment Rule…").click();
+    await settlePromises();
+    assert.deepEqual(
+      [...target.querySelectorAll(".criterion-values li")].map((item) =>
+        item.textContent.trim(),
+      ),
+      ["one", "two, candidate"],
+    );
+    const help = target.querySelector(".issue-reference-help");
+    assert.match(help?.textContent ?? "", /#42/);
+    assert.doesNotMatch(help?.textContent ?? "", /GitHub|Jira|Launchpad/);
+    await chooseIssue42(target, "https://github.com/org/repo/issues/42");
+    assert.equal(bulkButton(target, "Use issue reference").disabled, true);
+    assert.match(target.textContent, /Choose an existing issue instead/);
+    assert.equal(
+      harness.requests.some(({ options }) => options.method === "PUT"),
+      false,
+    );
+    await chooseIssue42(target, "a search term");
+    assert.doesNotMatch(target.textContent, /That issue reference isn’t valid/);
+    await chooseIssue42(target);
+    assert.equal(bulkButton(target, "Create enabled rule").disabled, false);
   } finally {
     await unmountFromDocument(component, target);
   }

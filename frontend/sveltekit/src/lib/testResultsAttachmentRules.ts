@@ -4,7 +4,10 @@
 import type { AttachmentRuleFilters } from "$lib/testResultsBulk";
 import { positiveId } from "$lib/testResultsPredicate";
 
-export function ruleCriteria(filters: AttachmentRuleFilters) {
+export function ruleCriteria(
+  filters: AttachmentRuleFilters,
+  familyLabel: (value: string) => string,
+) {
   const labels = {
     families: "Family",
     artefacts: "Artefact",
@@ -16,13 +19,40 @@ export function ruleCriteria(filters: AttachmentRuleFilters) {
     test_case_names: "Test Case",
     template_ids: "Template ID",
     test_result_statuses: "Test Result Status",
-    execution_metadata: "Execution Metadata",
-  } satisfies Record<keyof AttachmentRuleFilters, string>;
-  return Object.entries(filters).map(([key, value]) => ({
-    label: labels[key as keyof AttachmentRuleFilters],
-    // Keep JSON quoting so the empty stage and literal metadata are readable.
-    value: JSON.stringify(value),
-  }));
+  } satisfies Record<
+    Exclude<keyof AttachmentRuleFilters, "execution_metadata">,
+    string
+  >;
+  return [
+    ...Object.entries(labels).flatMap(([key, label]) => {
+      const values = filters[key as keyof typeof labels];
+      return values?.length
+        ? [
+            {
+              label,
+              kind: "values" as const,
+              values: values.map((value) =>
+                key === "families"
+                  ? familyLabel(value)
+                  : value ||
+                    (key === "artefact_stages"
+                      ? "(empty stage)"
+                      : "(empty value)"),
+              ),
+            },
+          ]
+        : [];
+    }),
+    ...(filters.execution_metadata
+      ? [
+          {
+            label: "Execution Metadata",
+            kind: "metadata" as const,
+            entries: Object.entries(filters.execution_metadata),
+          },
+        ]
+      : []),
+  ];
 }
 
 /** The minimal POST response omits issue_id. Verify membership separately via

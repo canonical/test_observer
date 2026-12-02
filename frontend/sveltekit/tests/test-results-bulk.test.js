@@ -107,17 +107,32 @@ void test("rule confirmation requires a positive ID, enabled state and verified 
       model.confirmRuleIssue(body, 123, 10);
     }, /belongs to the chosen issue/);
   assert.deepEqual(
-    model.ruleCriteria({
-      artefact_stages: [""],
-      environment_names: ["lab"],
-      test_case_names: ["case"],
-      execution_metadata: { "literal:🐧": ["value, "] },
-    }),
+    model.ruleCriteria(
+      {
+        families: ["charm"],
+        artefacts: ["first", "second, candidate"],
+        artefact_stages: [""],
+        environment_names: ["lab"],
+        test_case_names: ["case"],
+        execution_metadata: { "literal:🐧": ["value, "] },
+      },
+      (value) => (value === "charm" ? "Charms" : value),
+    ),
     [
-      { label: "Artefact Stage", value: '[""]' },
-      { label: "Environment", value: '["lab"]' },
-      { label: "Test Case", value: '["case"]' },
-      { label: "Execution Metadata", value: '{"literal:🐧":["value, "]}' },
+      { label: "Family", kind: "values", values: ["Charms"] },
+      {
+        label: "Artefact",
+        kind: "values",
+        values: ["first", "second, candidate"],
+      },
+      { label: "Artefact Stage", kind: "values", values: ["(empty stage)"] },
+      { label: "Environment", kind: "values", values: ["lab"] },
+      { label: "Test Case", kind: "values", values: ["case"] },
+      {
+        label: "Execution Metadata",
+        kind: "metadata",
+        entries: [["literal:🐧", ["value, "]]],
+      },
     ],
   );
 });

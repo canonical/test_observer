@@ -35,6 +35,7 @@
     reviewKey,
     origin,
     base,
+    familyLabel,
     loginUrl,
     blocked,
     beforeOpen,
@@ -46,6 +47,7 @@
     reviewKey: string;
     origin: string;
     base: string;
+    familyLabel: (value: string) => string;
     loginUrl: string;
     blocked: boolean;
     beforeOpen: () => void;
@@ -337,6 +339,16 @@
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
+        const help = event.currentTarget.querySelector<HTMLElement>(
+          ".issue-reference-help:popover-open",
+        );
+        if (help) {
+          help.hidePopover();
+          event.currentTarget
+            .querySelector<HTMLButtonElement>(".issue-reference-help-trigger")
+            ?.focus();
+          return;
+        }
         close();
       }
     }}
@@ -361,11 +373,35 @@
           Row selection and grid filters don’t limit it.
         </p>
         <h3>Applied filters</h3>
-        {#if target}<dl>
-            {#each ruleCriteria(target) as criterion (criterion.label)}<dt>
+        {#if target}
+          {#snippet values(items: readonly string[])}
+            {#if items.length === 1}
+              <span class="criterion-value">{items[0] || "(empty value)"}</span>
+            {:else if items.length > 1}
+              <ul class="criterion-values">
+                {#each items as item, index (index)}
+                  <li class="criterion-value">{item || "(empty value)"}</li>
+                {/each}
+              </ul>
+            {/if}
+          {/snippet}
+          <dl>
+            {#each ruleCriteria(target, familyLabel) as criterion (criterion.label)}<dt
+              >
                 {criterion.label}
               </dt>
-              <dd>{criterion.value}</dd>{/each}
+              <dd>
+                {#if criterion.kind === "values"}
+                  {@render values(criterion.values)}
+                {:else}
+                  <dl>
+                    {#each criterion.entries as [key, items] (key)}
+                      <dt class="criterion-value">{key}</dt>
+                      <dd>{@render values(items)}</dd>
+                    {/each}
+                  </dl>
+                {/if}
+              </dd>{/each}
           </dl>{/if}
         {#if !rulePermission.ok}<p role={checking ? "status" : "alert"}>
             {rulePermission.reason}
@@ -394,8 +430,8 @@
               (choice?.kind === "existing" ? choice.issue.label : choice?.url)}
           </p>
           {#if choice?.kind === "external" && !retainedIssue}<p>
-              Submitting first creates or finds the issue, then creates its
-              enabled rule. These are separate operations.
+              This will find or create the issue in Test Observer, then create
+              the rule.
             </p>
             {#if !creationPermission.ok}<p role="alert">
                 {creationPermission.reason}
@@ -414,6 +450,7 @@
             {origin}
             {base}
             allowed={pickerAllowed}
+            canCreateIssue={() => creationPermission.ok}
             onchoose={async (value) => {
               if (!currentScope()) return;
               choice = value;
@@ -521,5 +558,16 @@
   }
   dd {
     margin: 0 0 0.5rem;
+  }
+  dd dl,
+  .criterion-values {
+    margin: 0;
+    padding-inline-start: 1.25rem;
+  }
+  .criterion-value {
+    white-space: break-spaces;
+  }
+  .criterion-values {
+    list-style: disc;
   }
 </style>

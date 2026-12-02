@@ -1626,6 +1626,7 @@
     <div class="rule-actions">
       <CreateAttachmentRule
         scope={ruleScope}
+        {familyLabel}
         reviewKey={datasetKey}
         origin={page.url.origin}
         base={searchBasePath}
