@@ -106,7 +106,8 @@
       ? { ok: false as const, reason: "Checking permissions…" }
       : (permissions?.check("rerun", target ? rerunIsBulk(target) : true) ?? {
           ok: false as const,
-          reason: "Refresh permissions before submitting.",
+          reason:
+            "Could not verify permissions. Reload the page and try again.",
         }),
   );
   const previewKey = $derived(
@@ -530,12 +531,6 @@
             {permission.reason}
           </p>{/if}
         {#if !userStore.current && !checking}<Link href={loginUrl}>Log in</Link
-          >{/if}
-        {#if !busy && !invalidated && !terminal}<Button
-            type="button"
-            density="dense"
-            disabled={checking}
-            onclick={refreshPermissions}>Refresh permissions</Button
           >{/if}
         {#if count !== null && count > 50}<label class="option acknowledgment"
             ><Checkbox

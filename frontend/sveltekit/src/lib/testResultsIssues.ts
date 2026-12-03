@@ -194,9 +194,9 @@ export const bulkTargetIdentity = (target: BulkTarget) =>
 export async function issueRequestError(error: unknown): Promise<string> {
   if (error instanceof FetchError) {
     if (error.status === 401)
-      return "Your session expired. Log in again, then refresh permissions.";
+      return "Your session expired. Log in again and reload the page.";
     if (error.status === 403)
-      return "The server denied this action (403). Your permissions may have changed. Refresh permissions before trying again.";
+      return "The server denied this action (403). If your permissions changed, reload the page and try again.";
     try {
       const body: unknown = await error.res.json();
       if (body && typeof body === "object" && "detail" in body)

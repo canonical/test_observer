@@ -38,7 +38,7 @@ export async function refreshBulkPermissions(
         return {
           ok: false,
           reason:
-            "Session authorization is unknown, cancelled or superseded. Refresh permissions and try again.",
+            "Could not verify permissions. Reload the page and try again.",
         };
       if (status !== "authenticated" || !userStore.current)
         return { ok: false, reason: "Log in again before using this action." };

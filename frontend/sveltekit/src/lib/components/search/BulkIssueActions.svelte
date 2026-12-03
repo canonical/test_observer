@@ -117,7 +117,7 @@
             : true,
       ) ?? {
         ok: false,
-        reason: "Refresh permissions before using this action.",
+        reason: "Could not verify permissions. Reload the page and try again.",
       }
     );
   }
@@ -126,7 +126,8 @@
     return (
       permissions?.check("lookupIssue") ?? {
         ok: false,
-        reason: "Refresh permissions to look up issues.",
+        reason:
+          "Could not verify issue lookup permissions. Reload the page and try again.",
       }
     );
   }
@@ -135,7 +136,8 @@
   const creation = $derived(
     permissions?.check("createIssue") ?? {
       ok: false as const,
-      reason: "Refresh permissions to create an issue.",
+      reason:
+        "Could not verify issue creation permissions. Reload the page and try again.",
     },
   );
   const menuReason = $derived(
@@ -156,7 +158,12 @@
     }
     const gate = permissions?.check("rerun", rerunIsBulk(capability.value));
     if (!gate?.ok)
-      return gate?.reason ?? "Refresh permissions before using this action.";
+      return (
+        gate?.reason ??
+        (checking
+          ? "Checking permissions…"
+          : "Could not verify permissions. Reload the page and try again.")
+      );
     if (capability.value.kind === "query") {
       const requested = capability.value.filters.rerun_is_requested;
       if (requested !== undefined && requested !== (action === "delete"))
@@ -316,7 +323,8 @@
           ? [
               permissions?.check("createIssue") ?? {
                 ok: false as const,
-                reason: "Refresh permissions to create an issue.",
+                reason:
+                  "Could not verify issue creation permissions. Reload the page and try again.",
               },
             ]
           : []),
@@ -622,12 +630,6 @@
             Issue lookup: {lookup.reason}
           </p>{/if}
         {#if !userStore.current && !checking}<Link href={loginUrl}>Log in</Link
-          >{/if}
-        {#if !busy && !invalid && status !== "unknown"}<Button
-            type="button"
-            density="dense"
-            disabled={checking}
-            onclick={refreshPermissions}>Refresh permissions</Button
           >{/if}
         {#if retainedIssue}<p role="status">
             <strong>Issue #{retainedIssue.id} was created or found.</strong>

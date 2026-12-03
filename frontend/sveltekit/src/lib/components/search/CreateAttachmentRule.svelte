@@ -9,7 +9,7 @@
     Popover,
   } from "@canonical/svelte-ds-app-launchpad";
   import { HelpIcon } from "@canonical/svelte-icons";
-  import { silentApi } from "$lib/api/client";
+  import { FetchError, silentApi } from "$lib/api/client";
   import { userStore } from "$lib/stores/user.svelte";
   import type { AttachmentRuleFilters, Capability } from "$lib/testResultsBulk";
   import {
@@ -89,7 +89,8 @@
       ? { ok: false, reason: "Checking permissions…" }
       : (permissions?.check(action) ?? {
           ok: false,
-          reason: "Refresh permissions before submitting.",
+          reason:
+            "Could not verify permissions. Reload the page and try again.",
         });
   }
   const rulePermission = $derived(gate("attachmentRule"));
@@ -272,9 +273,13 @@
         terminal = true;
         message = `Outcome unknown or unconfirmed. The server may have created the rule or issue. No automatic retry or same-review resubmission will be made. Inspect the issue, then close and start a new review if needed. ${detail}`;
       } else message = detail;
-      // Definite PUT/POST rejections require fresh authorization for an explicit
-      // retry. Keep a known issue ID; unknown outcomes remain terminal.
-      if (!postAccepted && sent && !ambiguousMutationError(cause)) {
+      // An explicit retry after a definite non-auth rejection rechecks
+      // permissions in submit(). Authorization denials require a new review.
+      if (
+        sent &&
+        cause instanceof FetchError &&
+        (cause.status === 401 || cause.status === 403)
+      ) {
         permissions = null;
       }
     } finally {
@@ -357,16 +362,9 @@
     }}
   >
     <Modal.Content class="attachment-rule-content">
-      <Modal.Content.Header
-        ><h2 id={`${id}-title`}>Create Attachment Rule</h2>
-        <Button
-          type="button"
-          density="dense"
-          aria-label="Close attachment rule review"
-          disabled={busy}
-          onclick={close}>Close</Button
-        ></Modal.Content.Header
-      >
+      <Modal.Content.Header>
+        <h2 id={`${id}-title`}>Create Attachment Rule</h2>
+      </Modal.Content.Header>
       <Modal.Content.Body class="attachment-rule-body">
         <p>
           This rule uses the applied filters and also matches future results.
@@ -410,12 +408,6 @@
             Issue lookup: {lookupPermission.reason}
           </p>{/if}
         {#if !checking && !userStore.current}<Link href={loginUrl}>Log in</Link
-          >{/if}
-        {#if !busy && !terminal && !invalidated}<Button
-            type="button"
-            density="dense"
-            disabled={checking}
-            onclick={refreshPermissions}>Refresh permissions</Button
           >{/if}
         {#if retainedIssue}<p role="status">
             <strong>Issue #{retainedIssue.id} was created or found.</strong>

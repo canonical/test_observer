@@ -3778,6 +3778,7 @@ void test("attach sends cross-page result IDs and refreshes the current page wit
     await settlePromises();
     const review = target.querySelector("dialog.bulk-issue-review[open]");
     assert.match(review?.textContent ?? "", /2 selected test results/);
+    assert.doesNotMatch(review?.textContent ?? "", /Refresh permissions/);
     const scope = review?.querySelector("details");
     assert.ok(scope);
     assert.ok(scope.querySelector("summary"));
@@ -3960,6 +3961,10 @@ void test("detach all matches keeps false, newer predicates and raw metadata in 
     await openBulkMenu(target);
     bulkButton(target, "Detach Issue…").click();
     await settlePromises();
+    assert.doesNotMatch(
+      target.querySelector("dialog.bulk-issue-review[open]")?.textContent ?? "",
+      /Refresh permissions/,
+    );
     await chooseIssue42(target);
     bulkButton(target, "Detach issue").click();
     await settlePromises();
@@ -4006,6 +4011,11 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
       await openBulkMenu(target);
       bulkButton(target, `${operation} Rerun Requests…`).click();
       await settlePromises();
+      assert.doesNotMatch(
+        target.querySelector("dialog.bulk-rerun-review[open]")?.textContent ??
+          "",
+        /Refresh permissions/,
+      );
       const submit = bulkButton(target, `${operation} rerun requests`);
       assert.equal(submit.disabled, true);
       const exact = [...target.querySelectorAll("dialog[open] label")].find(
@@ -4139,15 +4149,20 @@ void test("a rule retry retains its issue only until the review closes", async (
     await settlePromises();
     bulkButton(target, "Create Attachment Rule…").click();
     await settlePromises();
+    const review = target.querySelector("dialog.attachment-rule-review[open]");
+    assert.ok(review);
+    assert.equal(review.querySelector("header button"), null);
+    assert.doesNotMatch(review.textContent, /Refresh permissions/);
     await chooseIssue42(target, "https://github.com/proj/repo/issues/41");
     bulkButton(target, "Create enabled rule").click();
     await settlePromises();
     assert.match(target.textContent, /Known rule failure/);
     assert.match(target.textContent, /Issue #41 was created or found/);
-    bulkButton(target, "Refresh permissions").click();
-    await settlePromises();
+    const checksBeforeRetry = harness.authChecks.length;
+    assert.equal(bulkButton(target, "Create enabled rule").disabled, false);
     bulkButton(target, "Create enabled rule").click();
     await settlePromises();
+    assert.equal(harness.authChecks.length, checksBeforeRetry + 1);
     assert.deepEqual(
       harness.requests
         .filter(({ options }) => options.method)

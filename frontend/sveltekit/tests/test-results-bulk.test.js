@@ -967,7 +967,7 @@ void test("cached admin is not authorization; only a fresh confirmed admin can a
     true,
     "display cache is retained",
   );
-  denied(unknown.check("rerun"), /unknown/);
+  denied(unknown.check("rerun"), /Reload the page/);
   const confirmed = await auth(user([], true));
   assert.equal(confirmed.check("rerun").ok, true);
   assert.equal(confirmed.check("createIssue").ok, true);
@@ -977,13 +977,13 @@ void test("unknown and expired sessions fail closed for team grants and admin; o
   for (const profile of [user(), user([], true)]) {
     const prior = await auth(profile);
     const unknown = await auth(null, 503);
-    denied(unknown.check("rerun"), /unknown/);
-    denied(prior.check("rerun"), /superseded/);
+    denied(unknown.check("rerun"), /Reload the page/);
+    denied(prior.check("rerun"), /Reload the page/);
     for (const status of [401, 403]) {
       const gate = await auth(profile);
       const expired = await auth(null, status);
       denied(expired.check("issueAttachment"), /Log in/);
-      denied(gate.check("rerun"), /superseded/);
+      denied(gate.check("rerun"), /Reload the page/);
       assert.equal(model.userStore.current, null);
     }
   }
@@ -1003,7 +1003,7 @@ void test("superseded/aborted permission refreshes and any subsequent refresh ca
   );
   const newer = await auth(user([]));
   complete(json(user([], true)));
-  denied((await pending).check("rerun"), /superseded/);
+  denied((await pending).check("rerun"), /Reload the page/);
   denied(newer.check("rerun"), /Missing/);
   const controller = new AbortController();
   const gate = await model.refreshBulkPermissions(
@@ -1011,7 +1011,7 @@ void test("superseded/aborted permission refreshes and any subsequent refresh ca
     controller.signal,
   );
   controller.abort();
-  denied(gate.check("rerun"), /cancelled/);
+  denied(gate.check("rerun"), /Reload the page/);
   const aborted = new AbortController();
   const delayed = model.refreshBulkPermissions(
     () =>
@@ -1022,7 +1022,7 @@ void test("superseded/aborted permission refreshes and any subsequent refresh ca
   );
   aborted.abort();
   complete(json(user([], true)));
-  denied((await delayed).check("rerun"), /cancelled/);
+  denied((await delayed).check("rerun"), /Reload the page/);
   const valid = await auth(user());
   const other = model.userStore.refresh(
     () =>
@@ -1030,7 +1030,7 @@ void test("superseded/aborted permission refreshes and any subsequent refresh ca
         complete = resolve;
       }),
   );
-  denied(valid.check("rerun"), /superseded/);
+  denied(valid.check("rerun"), /Reload the page/);
   complete(json(user()));
   await other;
 });
