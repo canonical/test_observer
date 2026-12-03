@@ -603,11 +603,15 @@
     };
   }
 
-  function bulkScope(ownSubmission = false) {
+  function bulkScope(
+    ownSubmission = false,
+    purpose: "issue" | "rerun" = "issue",
+  ) {
     return freezeBulkTarget(
       selection.snapshot(),
       appliedPredicate,
       bulkReadiness(ruleBusy || (selectionBusy && !ownSubmission)),
+      purpose,
     );
   }
 

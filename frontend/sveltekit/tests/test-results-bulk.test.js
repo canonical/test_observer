@@ -445,7 +445,7 @@ void test("all exclusions block instead of enumerating or broadening, including 
   );
 });
 
-void test("date-only remains a search and explicit selection but cannot become query-based mutation", () => {
+void test("date-only selections allow reruns but not query-based issue changes", () => {
   const { selection, page, query } = selected(
     "from_date=2026-01-01T00:00:00.000001Z",
   );
@@ -457,6 +457,29 @@ void test("date-only remains a search and explicit selection but cannot become q
   denied(
     model.freezeBulkTarget(selection.snapshot(), query, ready),
     /date-only/,
+  );
+  const target = value(
+    model.freezeBulkTarget(selection.snapshot(), query, ready, "rerun"),
+  );
+  assert.equal(target.kind, "query");
+  for (const operation of /** @type {const} */ (["create", "delete"])) {
+    /** @type {import("../src/lib/testResultsBulk").RerunPlan} */
+    const plan = value(
+      model.rerunPlan(target, operation, {
+        onlyLatestExecutions: false,
+        excludeArchivedArtefacts: false,
+      }),
+    );
+    assert.deepEqual(plan.payload, {
+      test_results_filters: {
+        from_date: "2026-01-01T00:00:00.000001Z",
+        rerun_is_requested: operation === "delete",
+      },
+    });
+  }
+  denied(
+    model.rerunPlan({ ...target, filters: {} }, "create"),
+    /at least one search filter/,
   );
 });
 

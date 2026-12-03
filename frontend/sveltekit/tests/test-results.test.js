@@ -4315,6 +4315,60 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
   }
 });
 
+void test("date-only all matches enables reruns without enabling issue mutations", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  const date = "2026-01-01T00:00:00Z";
+  harness.resetSearchUrl(
+    `http://localhost/test-results?page_size=25&from_date=${encodeURIComponent(date)}`,
+  );
+  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+    admin: true,
+  });
+  harness.setHandler((path) => {
+    if (path.startsWith("test-results?")) return Promise.resolve({ count: 10 });
+    if (path === "test-executions/reruns") return Promise.resolve(null);
+    return Promise.resolve(
+      makePage(makeRows(30, 25, 0), { limit: 25, count: 30 }),
+    );
+  });
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    clickButton(target, '[aria-label="Select all rows"]');
+    await settlePromises();
+    bulkButton(target, "Select all 30 matches").click();
+    await settlePromises();
+    await openBulkMenu(target);
+    assert.equal(bulkButton(target, "Attach Issue…").disabled, true);
+    assert.equal(bulkButton(target, "Detach Issue…").disabled, true);
+    assert.equal(bulkButton(target, "Create Rerun Requests…").disabled, false);
+    bulkButton(target, "Delete Rerun Requests…").click();
+    await settlePromises();
+    const preview = harness.requests.find(({ path }) =>
+      path.startsWith("test-results?"),
+    );
+    assert.ok(preview);
+    const params = new URL(preview.path, "http://localhost").searchParams;
+    assert.equal(params.get("from_date"), date);
+    assert.equal(params.get("rerun_is_requested"), "true");
+    const submit = bulkButton(target, "Delete rerun requests");
+    assert.equal(submit.disabled, false);
+    submit.click();
+    await settlePromises();
+    const mutation = harness.requests.find(
+      ({ options }) => options.method === "DELETE",
+    );
+    assert.ok(mutation?.options.body);
+    assert.deepEqual(JSON.parse(mutation.options.body), {
+      test_results_filters: { from_date: date, rerun_is_requested: true },
+    });
+  } finally {
+    await unmountFromDocument(component, target);
+  }
+});
+
 void test("a review permanently revokes on an observed page change, and Escape restores focus", async () => {
   assert.ok(harness);
   assert.ok(browserWindow);

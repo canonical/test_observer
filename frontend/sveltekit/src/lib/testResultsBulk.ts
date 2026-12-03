@@ -108,6 +108,7 @@ export function freezeBulkTarget(
   selection: SelectionSnapshot,
   applied: AppliedPredicate,
   state: BulkReadiness,
+  purpose: "issue" | "rerun" = "issue",
 ): Capability<BulkTarget> {
   const reason = readyReason(state);
   if (reason) return blocked(reason);
@@ -144,7 +145,12 @@ export function freezeBulkTarget(
     )
       return blocked("There are no current matches selected.");
     const filters = mutationFilters(query.filters);
-    if (!backendHasFilters(filters))
+    if (purpose === "rerun" && !Object.keys(filters).length)
+      return blocked(
+        "Apply at least one search filter before modifying reruns.",
+      );
+    // Reruns add a qualifying request-status filter before submission.
+    if (purpose === "issue" && !backendHasFilters(filters))
       return blocked(
         "The server cannot bulk-mutate an unfiltered or date-only query. Add a non-date condition or select explicit rows.",
       );
@@ -295,8 +301,8 @@ export function rerunPlan(
       : ids;
   }
   const filters = structuredClone(target.filters);
-  if (!backendHasFilters(filters))
-    return blocked("The server cannot bulk-mutate a date-only query.");
+  if (!Object.keys(filters).length)
+    return blocked("Apply at least one search filter before modifying reruns.");
   const guards = {
     rerun_is_requested: operation === "delete",
     ...((options.onlyLatestExecutions ??
@@ -312,8 +318,11 @@ export function rerunPlan(
   };
   // Match Flutter: checked options replace their Search values. Unchecked
   // options preserve them; the operation always sets rerun request status.
+  const effectiveFilters = { ...filters, ...guards };
+  if (!backendHasFilters(effectiveFilters))
+    return blocked("The rerun query needs at least one non-date filter.");
   return allowed({
-    payload: { test_results_filters: { ...filters, ...guards }, ...priority },
+    payload: { test_results_filters: effectiveFilters, ...priority },
     silent: true as const,
     scope: "effective-query" as const,
   });

@@ -55,7 +55,10 @@
     restoreFallback,
     blocked = false,
   }: {
-    scope: (ownSubmission?: boolean) => Capability<BulkTarget>;
+    scope: (
+      ownSubmission?: boolean,
+      purpose?: "issue" | "rerun",
+    ) => Capability<BulkTarget>;
     reviewKey: string;
     origin: string;
     base: string;
@@ -151,7 +154,11 @@
           ? lookup.reason
           : "",
   );
+  function rerunScope(ownSubmission?: boolean) {
+    return scope(ownSubmission, "rerun");
+  }
   function rerunDisabledReason() {
+    const capability = rerunScope();
     if (!capability.ok) return capability.reason;
     if (checking) return "Checking permissions…";
     if (capability.value.kind === "explicit") {
@@ -537,7 +544,7 @@
 </Popover>
 <BulkRerunReview
   bind:this={rerunReview}
-  {scope}
+  scope={rerunScope}
   {reviewKey}
   {loginUrl}
   {oncomplete}
