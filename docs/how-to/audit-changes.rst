@@ -91,19 +91,6 @@ The audit endpoints are under ``/v1/audit``. They are read-only.
      - ``GET /v1/audit/environment-reviews/{review_id}/{audit_id}``
      - ``view_environment_review``
 
-Find the IDs
-------------
-
-* **Artefact ID**: the number at the end of the artefact page's URL in the
-  dashboard, or the ``id`` field returned by artefact endpoints such as
-  ``GET /v1/artefacts``.
-* **Review ID**: send ``GET /v1/artefacts/{artefact_id}/environment-reviews``
-  (requires ``view_environment_review``). Each item in the response has an
-  ``id`` and the ``environment`` it belongs to. In the dashboard, the review ID
-  also appears in the URL of the environment review changelog page.
-* **Audit ID**: the ``id`` of an entry in a list response, or the last number
-  in the URL of a **Changelog detail** page.
-
 List changes
 ------------
 
