@@ -3980,7 +3980,7 @@ void test("detach all matches keeps false, newer predicates and raw metadata in 
     }
     if (path === "issues/42/detach") return Promise.resolve(null);
     return Promise.resolve(
-      makePage(makeRows(29, 25, 0), { limit: 25, count: 29 }),
+      makePage(makeRows(23_040, 25, 0), { limit: 25, count: 23_040 }),
     );
   });
   const { component, target } = mountInDocument();
@@ -3988,7 +3988,7 @@ void test("detach all matches keeps false, newer predicates and raw metadata in 
     await settlePromises();
     clickButton(target, '[aria-label="Select all rows"]');
     await settlePromises();
-    bulkButton(target, "Select all 29 matches").click();
+    bulkButton(target, "Select all 23040 matches").click();
     await settlePromises();
     await openBulkMenu(target);
     bulkButton(target, "Detach Issue…").click();
@@ -3999,11 +3999,12 @@ void test("detach all matches keeps false, newer predicates and raw metadata in 
     assert.equal(bulkButton(target, "Cancel").disabled, false);
     assert.match(
       review.textContent.replace(/\s+/g, " "),
-      /Detach the issue from all 29 test results matching the applied filters\./,
+      /Detach the issue from all test results matching the applied filters\. Currently .+ results match; that count may change before you submit\./,
     );
+    assert.ok(review.textContent.includes((23_040).toLocaleString()));
     assert.doesNotMatch(
       review.textContent,
-      /Refresh permissions|Show scope details/,
+      /Refresh permissions|Show scope details|Grid filters/,
     );
     assert.match(
       review.querySelector(".issue-reference-help")?.textContent ?? "",
@@ -4013,6 +4014,14 @@ void test("detach all matches keeps false, newer predicates and raw metadata in 
     assert.match(review.textContent, /No exact existing issue/);
     assert.equal(bulkButton(target, "Detach issue").disabled, true);
     await chooseIssue42(target, "https://github.com/org/repo/issues/42");
+    assert.match(
+      review.textContent,
+      /I confirm I’m detaching this issue from the full result set\./,
+    );
+    assert.equal(bulkButton(target, "Detach issue").disabled, true);
+    clickButton(review, '.acknowledgment input[type="checkbox"]');
+    await settlePromises();
+    assert.equal(bulkButton(target, "Detach issue").disabled, false);
     bulkButton(target, "Detach issue").click();
     await settlePromises();
     const mutation = harness.requests.find(

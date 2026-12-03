@@ -599,15 +599,16 @@
             {operation === "attach"
               ? "Attach the issue to"
               : "Detach the issue from"}
-            {target.kind === "query" ? "all" : "the"}
-            {count}
-            {target.kind === "explicit" ? "selected" : ""}
-            {count === 1 ? "test result" : "test results"}{target.kind ===
-            "query"
-              ? " matching the applied filters"
-              : ""}.
-            {#if target.kind === "query"}Grid filters don’t apply, and the count
-              may change.{/if}
+            {#if target.kind === "query"}
+              all test results matching the applied filters. Currently
+              {count.toLocaleString()}
+              {count === 1 ? "result matches" : "results match"}; that count may
+              change before you submit.
+            {:else}
+              the {count} selected {count === 1
+                ? "test result"
+                : "test results"}.
+            {/if}
           </p>
         {/if}
         {#if checking}<p role="status">
@@ -669,8 +670,14 @@
               type="checkbox"
               bind:checked={acknowledged}
               disabled={busy || invalid || status === "unknown"}
-            />I have reviewed the scope of {count} results and want to {operation}
-            this issue.</label
+            />{#if target?.kind === "query"}
+              {operation === "attach"
+                ? "I confirm I’m attaching this issue to the full result set."
+                : "I confirm I’m detaching this issue from the full result set."}
+            {:else}
+              I have reviewed the scope of {count} results and want to {operation}
+              this issue.
+            {/if}</label
           >{/if}
         {#if reviewInvalidated}<p role="alert">{invalidReviewMessage}</p>{/if}
         {#if message}<p role="alert">{message}</p>{/if}
