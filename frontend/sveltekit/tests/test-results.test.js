@@ -4091,6 +4091,18 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
           label.textContent.includes("Use these exact execution groups"),
       );
       assert.ok(exact);
+      assert.equal(
+        exact.parentElement?.classList.contains("rerun-scope"),
+        true,
+      );
+      const note = exact.previousElementSibling;
+      assert.match(note.textContent, /filters don’t apply to selected\s+rows/);
+      assert.equal(
+        note.textContent
+          .replace(/\s+/g, " ")
+          .includes("its priority will be set"),
+        operation === "Create",
+      );
       clickButton(exact, 'input[type="checkbox"]');
       await settlePromises();
       assert.equal(submit.disabled, false);
@@ -4162,6 +4174,10 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
       label.textContent.includes("Only latest test executions"),
     );
     assert.ok(latest);
+    assert.match(
+      review.textContent,
+      /Rerun priority[\s\S]*Only latest test executions/,
+    );
     clickButton(latest, 'input[type="checkbox"]');
     await settlePromises();
     assert.doesNotMatch(review.textContent, /Latest only replaces Older only/);

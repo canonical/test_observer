@@ -437,44 +437,12 @@
         </h2>
       </Modal.Content.Header>
       <Modal.Content.Body class="bulk-rerun-body">
-        {#if target?.kind === "explicit"}
-          <label class="option"
-            ><Checkbox
-              bind:checked={exact}
-              onchange={() => (acknowledged = false)}
-              disabled={busy || invalidated || terminal || !ids?.ok}
-            />Use these exact execution groups</label
-          >
-          <p>
-            Latest and archive filters don’t apply to checked rows. {operation ===
-            "create"
-              ? "It can also update the priority of existing requests."
-              : ""}
-          </p>
-        {:else if target?.kind === "query"}
-          <label class="option"
-            ><Checkbox
-              bind:checked={onlyLatest}
-              onchange={() => (acknowledged = false)}
-              disabled={busy || invalidated || terminal}
-            />Only latest test executions</label
-          >
-          <label class="option"
-            ><Checkbox
-              bind:checked={excludeArchived}
-              onchange={() => (acknowledged = false)}
-              disabled={busy || invalidated || terminal}
-            />Exclude archived artefacts</label
-          >
-          {#each overrides as override (override)}
-            <p role="status">For this action, {override} from Search.</p>
-          {/each}
-        {/if}
         {#if operation === "create"}
           <label for={`${id}-priority`}>Rerun priority</label>
           <div class="priority">
             <TextInput
               id={`${id}-priority`}
+              class="priority-input"
               type="text"
               inputmode="numeric"
               value={priority}
@@ -510,6 +478,25 @@
               </p>
             </Popover>
           </div>
+        {/if}
+        {#if target?.kind === "query"}
+          <label class="option"
+            ><Checkbox
+              bind:checked={onlyLatest}
+              onchange={() => (acknowledged = false)}
+              disabled={busy || invalidated || terminal}
+            />Only latest test executions</label
+          >
+          <label class="option"
+            ><Checkbox
+              bind:checked={excludeArchived}
+              onchange={() => (acknowledged = false)}
+              disabled={busy || invalidated || terminal}
+            />Exclude archived artefacts</label
+          >
+          {#each overrides as override (override)}
+            <p role="status">For this action, {override} from Search.</p>
+          {/each}
         {/if}
         {#if ids && !ids.ok}<p role="alert">{ids.reason}</p>
         {:else if plan && !plan.ok && (target?.kind !== "explicit" || exact || (operation === "create" && !(Math.abs(priorityValue) <= 1_000_000)))}<p
@@ -580,6 +567,23 @@
             Rerun requests are grouped by artefact build, environment and test
             plan.
           </p>
+          {#if target?.kind === "explicit"}
+            <p class="exact-scope-note">
+              The latest-execution and archive filters don’t apply to selected
+              rows.
+              {#if operation === "create"}
+                If a rerun is already queued for one of these groups, its
+                priority will be set to the value above.
+              {/if}
+            </p>
+            <label class="option"
+              ><Checkbox
+                bind:checked={exact}
+                onchange={() => (acknowledged = false)}
+                disabled={busy || invalidated || terminal || !ids?.ok}
+              />Use these exact execution groups</label
+            >
+          {/if}
           {#if count !== null && count > 50}<label class="option acknowledgment"
               ><Checkbox
                 bind:checked={acknowledged}
@@ -657,6 +661,9 @@
   .rerun-scope {
     margin-block-start: 1rem;
   }
+  .exact-scope-note {
+    margin-block-start: var(--lp-dimension-spacing-block-xs);
+  }
   .option {
     display: flex;
     align-items: start;
@@ -669,9 +676,17 @@
     gap: 0.5rem;
     max-width: 15rem;
   }
+  .priority :global(.priority-input) {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .priority :global(.rerun-priority-help-trigger) {
+    flex: 0 0 auto;
+  }
   :global(.ds.popover.rerun-priority-help) {
     max-width: min(24rem, calc(100vw - 2rem));
     padding: 0.75rem;
+    box-sizing: border-box;
     overflow-wrap: anywhere;
     color: var(--lp-color-text-default);
     background: var(--lp-color-background-default);
