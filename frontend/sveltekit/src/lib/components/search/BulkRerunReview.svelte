@@ -143,7 +143,7 @@
   const needsAcknowledgment = $derived(
     (target?.kind === "query"
       ? target.count
-      : (target?.resultIds.length ?? 0)) >= 50,
+      : (target?.resultIds.length ?? 0)) > 50,
   );
   const canSubmit = $derived(
     open &&

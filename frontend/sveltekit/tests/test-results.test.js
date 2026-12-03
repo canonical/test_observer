@@ -4090,7 +4090,7 @@ for (const operation of /** @type {const} */ (["Attach", "Detach"])) {
 }
 
 for (const operation of /** @type {const} */ (["Create", "Delete"])) {
-  void test(`${operation} rerun confirms at 50 selected results even when they share one execution`, async () => {
+  void test(`${operation} rerun confirms above 50 selected results even when they share one execution`, async () => {
     assert.ok(harness);
     harness.resetApi();
     harness.resetAuth();
@@ -4100,7 +4100,7 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
     harness.setAuthHandler(() => Promise.resolve("authenticated"), {
       admin: true,
     });
-    const rows = makeRows(50, 100, 0);
+    const rows = makeRows(51, 100, 0);
     const executionId = rows[0].test_execution.id;
     for (const row of rows) row.test_execution.id = executionId;
     harness.setHandler((path) =>
@@ -4141,7 +4141,7 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
       assert.doesNotMatch(review.textContent, /Refresh permissions/);
       assert.match(
         review.querySelector(".rerun-scope")?.textContent ?? "",
-        /50 selected test results\s+→\s+1 unique execution/,
+        /51 selected test results\s+→\s+1 unique execution/,
       );
       assert.equal(
         Boolean(review.querySelector('[aria-label="About rerun priority"]')),
@@ -4208,7 +4208,7 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
     if (path.startsWith("test-results?")) return Promise.resolve({ count: 10 });
     if (path.startsWith("test-executions/reruns")) return Promise.resolve(null);
     return Promise.resolve(
-      makePage(makeRows(50, 25, 0), { limit: 25, count: 50 }),
+      makePage(makeRows(51, 25, 0), { limit: 25, count: 51 }),
     );
   });
   const { component, target } = mountInDocument();
@@ -4216,7 +4216,7 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
     await settlePromises();
     clickButton(target, '[aria-label="Select all rows"]');
     await settlePromises();
-    bulkButton(target, "Select all 50 matches").click();
+    bulkButton(target, "Select all 51 matches").click();
     await settlePromises();
     await openBulkMenu(target);
     bulkButton(target, "Create Rerun Requests…").click();
@@ -4241,7 +4241,7 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
     assert.doesNotMatch(review.textContent, /Latest only replaces Older only/);
     assert.match(
       review.querySelector(".rerun-scope")?.textContent ?? "",
-      /50 Search results\s+→ 10\s+eligible results/,
+      /51 Search results\s+→ 10\s+eligible results/,
     );
     const preview = harness.requests
       .filter(({ path }) => path.startsWith("test-results?"))
