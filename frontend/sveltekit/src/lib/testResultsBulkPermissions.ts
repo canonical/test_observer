@@ -17,10 +17,9 @@ export interface BulkPermissions {
   check(action: BulkPermissionAction, bulk?: boolean): Capability<true>;
 }
 
-/** /me team permissions are GLOBAL (backend has_general_permission), including
- * reruns. AMR-only grants and server IGNORE_PERMISSIONS configuration are not
- * exposed by /me and cannot safely be inferred by this client. Server remains
- * final authority; later transport must handle 401/403 without automatic retry. */
+/** /me exposes global team permissions, not artefact-scoped grants or server
+ * IGNORE_PERMISSIONS configuration. For reruns the client checks the session
+ * and global bulk grant; the server checks permission on the actual scope. */
 export async function refreshBulkPermissions(
   fetch: typeof globalThis.fetch,
   signal?: AbortSignal,
@@ -52,7 +51,8 @@ export async function refreshBulkPermissions(
           if (bulk) required.push("change_issue_attachment_bulk");
           break;
         case "rerun":
-          required.push("change_rerun");
+          // A missing global change_rerun grant does not rule out an artefact
+          // matching rule. The mutation endpoint checks every affected artefact.
           if (bulk) required.push("change_rerun_bulk");
           break;
         case "attachmentRule":
@@ -81,7 +81,7 @@ export async function refreshBulkPermissions(
       return missing.length
         ? {
             ok: false,
-            reason: `Missing confirmed global permission: ${missing.join(", ")}. Artefact-matching-rule-only grants are not exposed by this session API and cannot be inferred.`,
+            reason: `Missing confirmed global permission: ${missing.join(", ")}.`,
           }
         : { ok: true, value: true };
     },

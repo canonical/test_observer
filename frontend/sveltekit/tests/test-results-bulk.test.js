@@ -955,13 +955,19 @@ void test("refreshed global team grants allow every action including reruns with
   );
   assert.equal(restricted.check("rerun", false).ok, true);
   assert.equal(restricted.check("issueAttachment", false).ok, true);
-  denied(
-    restricted.check("rerun"),
-    /change_rerun_bulk.*AMR|change_rerun_bulk.*Artefact-matching/,
-  );
+  denied(restricted.check("rerun"), /change_rerun_bulk/);
   denied(restricted.check("issueAttachment"), /change_issue_attachment_bulk/);
   denied(restricted.check("lookupIssue"), /view_issue/);
   denied(restricted.check("createIssue"), /change_issue/);
+});
+
+void test("rerun preflight leaves artefact-scoped authorization to the server but requires the global bulk grant", async () => {
+  const noGlobalGrants = await auth(user([]));
+  assert.equal(noGlobalGrants.check("rerun", false).ok, true);
+  denied(noGlobalGrants.check("rerun", true), /change_rerun_bulk/);
+  const bulkOnly = await auth(user(["change_rerun_bulk"]));
+  assert.equal(bulkOnly.check("rerun", true).ok, true);
+  denied(bulkOnly.check("issueAttachment", false), /change_issue_attachment/);
 });
 
 void test("cached admin is not authorization; only a fresh confirmed admin can allow", async () => {

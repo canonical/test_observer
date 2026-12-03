@@ -11,7 +11,7 @@
     TextInput,
   } from "@canonical/svelte-ds-app-launchpad";
   import { HelpIcon } from "@canonical/svelte-icons";
-  import { silentApi } from "$lib/api/client";
+  import { FetchError, silentApi } from "$lib/api/client";
   import { userStore } from "$lib/stores/user.svelte";
   import {
     executionIds,
@@ -394,7 +394,9 @@
       message =
         sent && ambiguousMutationError(cause)
           ? `Outcome unknown. The server may have completed the request. No automatic retry or same-review resubmission will be made. Refresh results and inspect rerun state before opening a new review. ${detail}`
-          : `${detail} Refresh results or permissions, then close and open a new review before submitting again.`;
+          : sent && cause instanceof FetchError && cause.status === 403
+            ? "The server denied permission to modify rerun requests for this selection (403)."
+            : `${detail} Refresh results or reload the page, then open a new review before submitting again.`;
     } finally {
       busy = false;
       if (live) onbusy(false);
