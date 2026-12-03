@@ -35,3 +35,13 @@ Once test results are in Test Observer, you can view, triage, and compare them u
     :maxdepth: 1
 
     triage-test-results
+
+Auditing
+--------
+
+Test Observer keeps a changelog of every change to artefacts and their environment reviews, so you can check who changed what and when.
+
+.. toctree::
+    :maxdepth: 1
+
+    audit-changes
