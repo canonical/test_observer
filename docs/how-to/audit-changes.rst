@@ -27,7 +27,10 @@ entry shows:
   **Deleted** (``D``). Created and updated entries hold the record as it was
   after the change; deleted entries hold the record as it was when deleted.
 * **Author**: who made the change, followed by the kind of author in
-  parentheses, for example ``Jane Doe (user)``.
+  parentheses. The author can be a signed-in user (``Jane Doe (user)``), an
+  application using an API key (``my-ci (application)``) or an automation such
+  as a background task (``celery.integrate_with_kernel_swm (automation)``). If
+  no author was recorded, it is shown as **Unknown**.
 
 Entries are shown 50 per page; use **Previous** and **Next** to move between
 pages.
@@ -70,7 +73,9 @@ The **Changelog detail** page also has a **JSON** button.
 Query the audit log with the API
 ================================
 
-The audit endpoints are under ``/v1/audit``. They are read-only.
+The audit endpoints are under ``/v1/audit``. They are read-only. For how to
+authenticate and send requests, see :doc:`Access the Test Observer API
+<access-rest-api>`.
 
 .. list-table:: Audit endpoints
    :header-rows: 1
