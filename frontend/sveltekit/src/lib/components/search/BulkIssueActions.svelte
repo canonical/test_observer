@@ -663,8 +663,9 @@
                 ? "I confirm I’m attaching this issue to the full result set."
                 : "I confirm I’m detaching this issue from the full result set."}
             {:else}
-              I have reviewed the scope of {count} results and want to {operation}
-              this issue.
+              {operation === "attach"
+                ? `I confirm I want to attach this issue to ${count.toLocaleString()} results.`
+                : `I confirm I want to detach this issue from ${count.toLocaleString()} results.`}
             {/if}</label
           >{/if}
         {#if reviewInvalidated}<p role="alert">{invalidReviewMessage}</p>{/if}

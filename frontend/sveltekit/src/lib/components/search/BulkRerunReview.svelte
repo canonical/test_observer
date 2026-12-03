@@ -141,7 +141,9 @@
         : null,
   );
   const needsAcknowledgment = $derived(
-    target?.kind === "query" && count !== null && count > 50,
+    (target?.kind === "query"
+      ? target.count
+      : (target?.resultIds.length ?? 0)) >= 50,
   );
   const canSubmit = $derived(
     open &&
@@ -575,7 +577,8 @@
               {/if}
             </p>
           {/if}
-          {#if needsAcknowledgment}<label class="option acknowledgment"
+          {#if needsAcknowledgment && count !== null && count > 0}<label
+              class="option acknowledgment"
               ><Checkbox
                 bind:checked={acknowledged}
                 disabled={busy || invalidated || terminal}

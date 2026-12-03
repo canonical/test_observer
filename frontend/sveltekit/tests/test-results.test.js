@@ -4047,8 +4047,8 @@ void test("detach all matches keeps false, newer predicates and raw metadata in 
   }
 });
 
-for (const operation of /** @type {const} */ (["Create", "Delete"])) {
-  void test(`${operation} rerun deduplicates explicitly selected results without a confirmation checkbox`, async () => {
+for (const operation of /** @type {const} */ (["Attach", "Detach"])) {
+  void test(`${operation} confirms the count for a large explicit selection`, async () => {
     assert.ok(harness);
     harness.resetApi();
     harness.resetAuth();
@@ -4058,7 +4058,49 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
     harness.setAuthHandler(() => Promise.resolve("authenticated"), {
       admin: true,
     });
-    const rows = makeRows(51, 100, 0);
+    harness.setHandler(() =>
+      Promise.resolve(
+        makePage(makeRows(75, 100, 0), { limit: 100, count: 100 }),
+      ),
+    );
+    const { component, target } = mountInDocument();
+    try {
+      await settlePromises();
+      clickButton(target, '[aria-label="Select all rows"]');
+      await settlePromises();
+      await openBulkMenu(target);
+      bulkButton(target, `${operation} Issue…`).click();
+      await settlePromises();
+      const label = target.querySelector(
+        "dialog.bulk-issue-review[open] label.acknowledgment",
+      );
+      assert.ok(label);
+      const action =
+        operation === "Attach"
+          ? "attach this issue to"
+          : "detach this issue from";
+      assert.equal(
+        label.textContent.trim(),
+        `I confirm I want to ${action} 75 results.`,
+      );
+    } finally {
+      await unmountFromDocument(component, target);
+    }
+  });
+}
+
+for (const operation of /** @type {const} */ (["Create", "Delete"])) {
+  void test(`${operation} rerun confirms at 50 selected results even when they share one execution`, async () => {
+    assert.ok(harness);
+    harness.resetApi();
+    harness.resetAuth();
+    harness.resetSearchUrl(
+      "http://localhost/test-results?artefacts=one&page_size=100",
+    );
+    harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+      admin: true,
+    });
+    const rows = makeRows(50, 100, 0);
     const executionId = rows[0].test_execution.id;
     for (const row of rows) row.test_execution.id = executionId;
     harness.setHandler((path) =>
@@ -4073,6 +4115,22 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
       await settlePromises();
       clickButton(target, '[aria-label="Select all rows"]');
       await settlePromises();
+      clickButton(target, '[aria-label="Select row"]');
+      await settlePromises();
+      await openBulkMenu(target);
+      bulkButton(target, `${operation} Rerun Requests…`).click();
+      await settlePromises();
+      assert.ok(
+        !target.querySelector("dialog.bulk-rerun-review[open] .acknowledgment"),
+      );
+      assert.equal(
+        bulkButton(target, `${operation} rerun requests`).disabled,
+        false,
+      );
+      bulkButton(target, "Cancel").click();
+      await settlePromises();
+      clickButton(target, '[aria-label="Select row"]');
+      await settlePromises();
       await openBulkMenu(target);
       bulkButton(target, `${operation} Rerun Requests…`).click();
       await settlePromises();
@@ -4083,14 +4141,14 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
       assert.doesNotMatch(review.textContent, /Refresh permissions/);
       assert.match(
         review.querySelector(".rerun-scope")?.textContent ?? "",
-        /51 selected test results\s+→\s+1 unique execution/,
+        /50 selected test results\s+→\s+1 unique execution/,
       );
       assert.equal(
         Boolean(review.querySelector('[aria-label="About rerun priority"]')),
         operation === "Create",
       );
       const submit = bulkButton(target, `${operation} rerun requests`);
-      assert.ok(!review.querySelector('input[type="checkbox"]'));
+      assert.equal(submit.disabled, true);
       const note = review.querySelector(".rerun-scope .exact-scope-note");
       assert.ok(note);
       assert.match(
@@ -4103,6 +4161,8 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
           .includes("its priority will be set"),
         operation === "Create",
       );
+      clickButton(review, '.acknowledgment input[type="checkbox"]');
+      await settlePromises();
       assert.equal(submit.disabled, false);
       submit.click();
       submit.click();
@@ -4145,10 +4205,10 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
     admin: true,
   });
   harness.setHandler((path) => {
-    if (path.startsWith("test-results?")) return Promise.resolve({ count: 60 });
+    if (path.startsWith("test-results?")) return Promise.resolve({ count: 10 });
     if (path.startsWith("test-executions/reruns")) return Promise.resolve(null);
     return Promise.resolve(
-      makePage(makeRows(80, 25, 0), { limit: 25, count: 80 }),
+      makePage(makeRows(50, 25, 0), { limit: 25, count: 50 }),
     );
   });
   const { component, target } = mountInDocument();
@@ -4156,7 +4216,7 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
     await settlePromises();
     clickButton(target, '[aria-label="Select all rows"]');
     await settlePromises();
-    bulkButton(target, "Select all 80 matches").click();
+    bulkButton(target, "Select all 50 matches").click();
     await settlePromises();
     await openBulkMenu(target);
     bulkButton(target, "Create Rerun Requests…").click();
@@ -4181,7 +4241,7 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
     assert.doesNotMatch(review.textContent, /Latest only replaces Older only/);
     assert.match(
       review.querySelector(".rerun-scope")?.textContent ?? "",
-      /80 Search results\s+→ 60\s+eligible results/,
+      /50 Search results\s+→ 10\s+eligible results/,
     );
     const preview = harness.requests
       .filter(({ path }) => path.startsWith("test-results?"))
