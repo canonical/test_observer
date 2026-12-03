@@ -23,7 +23,9 @@ The **Artefact changelog** page lists one entry per change, newest first. Each
 entry shows:
 
 * **Date**: when the change was made, in your browser's local time.
-* **Operation**: **Created**, **Updated** or **Deleted**.
+* **Operation**: **Created** (``I`` in the API), **Updated** (``U``) or
+  **Deleted** (``D``). Created and updated entries hold the record as it was
+  after the change; deleted entries hold the record as it was when deleted.
 * **Author**: who made the change, followed by the kind of author in
   parentheses, for example ``Jane Doe (user)``.
 
@@ -43,7 +45,8 @@ View an environment review's changelog
 3. Select **View review changelog**.
 
 The **Environment review changelog** page has the same layout as the artefact
-changelog. Changes to an environment review include changes to its review
+changelog, including the **Created** (``I``), **Updated** (``U``) and
+**Deleted** (``D``) operations. Changes to an environment review include changes to its review
 decisions and review comment.
 
 If you are not signed in, the changelog pages ask you to log in. If your
@@ -106,15 +109,8 @@ List changes
 
 The list endpoints return the newest changes first. Use the ``limit`` (default
 50, maximum 1000 unless configured otherwise) and ``offset`` (default 0) query
-parameters to page through the results. For example, using an API key:
-
-.. code-block:: bash
-
-   API_URL="https://test-observer-api.canonical.com"
-   curl -H "Authorization: Bearer ${API_KEY}" \
-     "${API_URL}/v1/audit/artefacts/123?limit=20&offset=0"
-
-The response looks like this:
+parameters to page through the results. For example,
+``GET /v1/audit/artefacts/123?limit=20&offset=0`` returns:
 
 .. code-block:: json
 
@@ -153,80 +149,9 @@ Get a single change
 
 The detail endpoints return the same ``id``, ``created_at``, ``operation`` and
 ``author`` fields as a list entry, plus ``data``: the full snapshot of the
-record's columns. For example:
-
-.. code-block:: bash
-
-   curl -H "Authorization: Bearer ${API_KEY}" \
-     "${API_URL}/v1/audit/environment-reviews/89/4570"
+record's columns. For example,
+``GET /v1/audit/environment-reviews/89/4570`` returns change ``4570`` of
+environment review ``89``.
 
 A ``404 Not Found`` response means there is no audit entry with that ID for
 the given artefact or review.
-
-Interpret the entries
-=====================
-
-Operations
-----------
-
-.. list-table::
-   :header-rows: 1
-
-   * - API value
-     - Dashboard label
-     - Meaning
-     - Snapshot contents
-   * - ``I``
-     - Created
-     - The record was inserted.
-     - The new record.
-   * - ``U``
-     - Updated
-     - The record was modified.
-     - The record after the change.
-   * - ``D``
-     - Deleted
-     - The record was deleted.
-     - The record as it was when deleted.
-
-Each snapshot contains the whole record, not just the fields that changed. To
-find out what a change did, compare its snapshot with the snapshot of the
-previous entry for the same record. For example, compare the ``status`` field
-of consecutive artefact snapshots to see when it changed, or the
-``review_decision`` and ``review_comment`` fields of consecutive environment
-review snapshots.
-
-Changes made in the same database transaction share the same timestamp. Entry
-IDs increase in the order the changes were written.
-
-Authors
--------
-
-The ``author.kind`` field, shown in parentheses in the dashboard, is one of:
-
-``user``
-   A person signed in to Test Observer. ``user_id`` identifies the user and
-   ``name`` is their name.
-
-``application``
-   A client using an application API key. ``application_id`` identifies the
-   application and ``name`` is the application name.
-
-``automation``
-   A background task or administration script, identified by
-   ``automation_name``, for example ``celery.integrate_with_kernel_swm`` or
-   ``scripts.delete_artefact``.
-
-If no author was recorded for a change, ``kind`` and ``name`` are ``null``
-and the dashboard shows the author as "Unknown".
-
-Limitations
------------
-
-* Only artefacts and environment reviews are audited. Changes to other
-  records, such as test executions, test results or reviewer assignments, are
-  not included.
-* Changes made before audit logging was enabled on your Test Observer instance
-  are not recorded. The first entry for an older record may therefore be an
-  update rather than a creation, and ``decision_author`` may be empty for
-  artefacts decided before then.
