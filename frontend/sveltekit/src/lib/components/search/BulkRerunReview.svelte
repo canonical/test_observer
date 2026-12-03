@@ -145,6 +145,14 @@
       ? target.count
       : (target?.resultIds.length ?? 0)) > 50,
   );
+  const counting = $derived(
+    target?.kind === "query" &&
+      plan?.ok &&
+      count === null &&
+      !preview.error &&
+      !terminal &&
+      !invalidated,
+  );
   const canSubmit = $derived(
     open &&
       !busy &&
@@ -536,16 +544,13 @@
             </p>
           {:else if target?.kind === "query"}
             {#if preview.error}<p role="alert">{preview.error}</p>
-            {:else if plan?.ok && count === null && !terminal && !invalidated}<p
-                role="status"
-              >
-                Counting eligible results…
-              </p>
-            {:else if count !== null}
+            {:else if counting || count !== null}
               <p role="status">
                 <strong
-                  >{target.count.toLocaleString()} Search results → {count.toLocaleString()}
-                  eligible results</strong
+                  >{target.count.toLocaleString()} Search results → {count ===
+                  null
+                    ? "Counting…"
+                    : `${count.toLocaleString()} eligible results`}</strong
                 >
               </p>
               <p>
@@ -559,6 +564,10 @@
                     onclick={inspectMatches}
                     onauxclick={inspectMatches}
                     >View matching results (opens in a new tab)</Link
+                  >{:else if counting}<span
+                    class="matching-link-placeholder"
+                    aria-hidden="true"
+                    >View matching results (opens in a new tab)</span
                   >{/if}
               </p>
             {/if}
@@ -577,11 +586,15 @@
               {/if}
             </p>
           {/if}
-          {#if needsAcknowledgment && count !== null && count > 0}<label
+          {#if needsAcknowledgment && (counting || count !== null)}<label
               class="option acknowledgment"
               ><Checkbox
                 bind:checked={acknowledged}
-                disabled={busy || invalidated || terminal}
+                disabled={busy ||
+                  invalidated ||
+                  terminal ||
+                  count === null ||
+                  count === 0}
               />I confirm I’m {operation === "create" ? "creating" : "deleting"} rerun
               requests for these results.</label
             >{/if}
@@ -654,6 +667,9 @@
   }
   .rerun-scope {
     margin-block-start: 1rem;
+  }
+  .matching-link-placeholder {
+    visibility: hidden;
   }
   .exact-scope-note {
     margin-block-start: var(--lp-dimension-spacing-block-xs);

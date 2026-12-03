@@ -4204,8 +4204,14 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
   harness.setAuthHandler(() => Promise.resolve("authenticated"), {
     admin: true,
   });
+  const updatedPreview = deferred();
   harness.setHandler((path) => {
-    if (path.startsWith("test-results?")) return Promise.resolve({ count: 10 });
+    if (path.startsWith("test-results?")) {
+      return new URL(path, url).searchParams.get("execution_is_latest") ===
+        "false"
+        ? updatedPreview.promise
+        : Promise.resolve({ count: 20 });
+    }
     if (path.startsWith("test-executions/reruns")) return Promise.resolve(null);
     return Promise.resolve(
       makePage(makeRows(51, 25, 0), { limit: 25, count: 51 }),
@@ -4236,8 +4242,32 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
       review.textContent,
       /Rerun priority[\s\S]*Only latest test executions/,
     );
+    const confirmation = '.acknowledgment input[type="checkbox"]';
+    clickButton(review, confirmation);
+    await settlePromises();
+    const submit = bulkButton(target, "Create rerun requests");
+    assert.equal(submit.disabled, false);
     clickButton(latest, 'input[type="checkbox"]');
     await settlePromises();
+    const scope = review.querySelector(".rerun-scope");
+    assert.ok(scope);
+    assert.match(scope.textContent, /51 Search results\s+→\s+Counting…/);
+    assert.doesNotMatch(scope.textContent, /20 eligible results/);
+    assert.match(
+      scope.textContent,
+      /Only groups without a rerun request qualify/,
+    );
+    assert.ok(
+      scope.querySelector('.matching-link-placeholder[aria-hidden="true"]'),
+    );
+    assert.ok(!scope.querySelector("a"));
+    const checkbox = scope.querySelector(confirmation);
+    assert.ok(checkbox?.hasAttribute("disabled"));
+    assert.equal(submit.disabled, true);
+    updatedPreview.resolve({ count: 10 });
+    await settlePromises();
+    assert.ok(scope.querySelector(confirmation) === checkbox);
+    assert.ok(!scope.querySelector(`${confirmation}:checked`));
     assert.doesNotMatch(review.textContent, /Latest only replaces Older only/);
     assert.match(
       review.querySelector(".rerun-scope")?.textContent ?? "",
@@ -4260,9 +4290,8 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
       );
       assert.equal(new URL(link, url).searchParams.get(field), expected);
     }
-    const submit = bulkButton(target, "Create rerun requests");
     assert.equal(submit.disabled, true);
-    clickButton(review, '.acknowledgment input[type="checkbox"]');
+    clickButton(review, confirmation);
     await settlePromises();
     assert.equal(submit.disabled, false);
     submit.click();
