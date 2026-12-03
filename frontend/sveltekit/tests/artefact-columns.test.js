@@ -63,6 +63,7 @@ before(async () => {
     "document",
     "location",
     "sessionStorage",
+    "localStorage",
     "navigator",
     "customElements",
     "Comment",
@@ -159,7 +160,20 @@ void test("default-hidden columns can be shown and restored in shared views", as
     const sharedUrl = browserWindow.location.href;
     assert.ok(new URL(sharedUrl).searchParams.has("view"));
     for (const mode of ["saved", "shared"]) {
-      if (mode === "shared") browserWindow.sessionStorage.clear();
+      browserWindow.sessionStorage.clear();
+      const layoutKey = `test-observer:column-preferences:v1:family:${family}s`;
+      if (mode === "shared") {
+        // Simulate a reader whose saved defaults disagree with the link.
+        browserWindow.localStorage.setItem(
+          layoutKey,
+          JSON.stringify({
+            columnWidths: {},
+            hiddenColumns: [],
+            shownColumns: [],
+          }),
+        );
+      }
+      const savedBefore = browserWindow.localStorage.getItem(layoutKey);
       browserWindow.location.href =
         mode === "shared" ? sharedUrl : `http://localhost/family/${family}`;
       const restoredTarget = browserWindow.document.createElement("div");
@@ -187,6 +201,7 @@ void test("default-hidden columns can be shown and restored in shared views", as
         await harness.unmount(restored);
         restoredTarget.remove();
       }
+      assert.equal(browserWindow.localStorage.getItem(layoutKey), savedBefore);
     }
   }
 });

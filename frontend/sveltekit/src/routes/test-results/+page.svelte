@@ -23,12 +23,17 @@
   import { SvelteSet, SvelteURL } from "svelte/reactivity";
   import { goto, invalidate } from "$app/navigation";
   import { resolve } from "$app/paths";
-  import { SidePanel } from "@canonical/svelte-ds-app-launchpad";
+  import {
+    Button,
+    Checkbox,
+    Select,
+    Textarea,
+    TextInput,
+  } from "@canonical/svelte-ds-app-launchpad";
+  import { SearchIcon } from "@canonical/svelte-icons";
   import {
     SvGrid,
     renderComponent,
-    attachAutoSavedView,
-    createNamedViews,
     type GridColumns,
     type SvGridApi,
   } from "@svgrid/grid";
@@ -38,14 +43,15 @@
   import SearchSuggestionPicker from "$lib/components/SearchSuggestionPicker.svelte";
   import SearchMetadataEditor from "$lib/components/SearchMetadataEditor.svelte";
   import SearchGridActions from "$lib/components/search/SearchGridActions.svelte";
+  import SearchGridValueCell from "$lib/components/search/SearchGridValueCell.svelte";
+  import SearchGridValueDialog, {
+    type SearchGridValues,
+  } from "$lib/components/search/SearchGridValueDialog.svelte";
   import SearchResultDetails from "$lib/components/search/SearchResultDetails.svelte";
   import AppliedSearchFilterChips from "$lib/components/search/AppliedSearchFilterChips.svelte";
   import { createTrackColumnWidthActions } from "$lib/components/dashboard/trackColumnWidthActions";
-  import {
-    AUTOSAVE_SLOT,
-    createUserResizeViewHost,
-    searchGridViewStorage,
-  } from "$lib/gridViewUrl";
+  import { createUserResizeViewHost } from "$lib/gridViewUrl";
+  import { gridColumnPreferences } from "$lib/gridColumnPreferences";
   import type {
     TestResultSearchPageResponse,
     TestResultSearchPageRow,
@@ -58,6 +64,7 @@
     searchFilterQueryKey,
     searchFilterRequestParams,
     searchFiltersEqual,
+    SEARCH_RESULT_STATUSES,
     serializeSearchFilters,
     splitSearchFilterText,
     validateSearchFilters,
@@ -78,6 +85,33 @@
   } from "$lib/searchPagination";
   import { searchRunPath } from "$lib/searchRunPath";
   import { FAMILIES_DEPENDENCY } from "$lib/familiesApi";
+  import { familyNavLabel } from "$lib/families";
+
+  const optionalColumns = {
+    family: "Family",
+    stage: "Stage",
+    archived: "Archived",
+    executionStatus: "Execution Status",
+    rerunRequested: "Rerun Requested",
+    latestExecution: "Latest Execution",
+    templateId: "Template ID",
+    issues: "Issues",
+    reviewers: "Reviewers",
+    executionMetadata: "Execution Metadata",
+    environment: "Environment",
+    architecture: "Architecture",
+  } as const;
+
+  function optionalColumn(field: keyof typeof optionalColumns) {
+    return { id: field, field, header: optionalColumns[field], visible: false };
+  }
+
+  type ValueColumn = "issues" | "reviewers" | "executionMetadata";
+  const valueNouns = {
+    issues: "issue",
+    reviewers: "reviewer",
+    executionMetadata: "metadata pair",
+  } as const;
 
   type TestResultGridRow = Record<string, unknown> & {
     id: number;
@@ -92,14 +126,17 @@
     environmentBuildArchitecture: string;
     testPlan: string;
     runHref: string | null;
-  };
+    issues: TestResultSearchPageRow["test_result"]["issues"];
+    reviewers: TestResultSearchPageRow["artefact"]["reviewers"];
+    executionMetadata: TestResultSearchPageRow["test_execution"]["execution_metadata"];
+  } & Record<Exclude<keyof typeof optionalColumns, ValueColumn>, string>;
 
   let { data }: PageProps = $props();
   const searchBasePath = resolve("").replace(/\/$/, "");
 
   let gridApi: SvGridApi<never, TestResultGridRow> | null = null;
-  let detachAutosave: (() => void) | null = null;
-  let saveCurrentView: (() => void) | null = null;
+  const columnPreferences = gridColumnPreferences("search");
+  let columnTracking: ReturnType<typeof columnPreferences.track> | null = null;
   let resizeWidthPersistence: ReturnType<
     typeof createUserResizeViewHost
   > | null = null;
@@ -114,10 +151,8 @@
   });
 
   function clearGridPersistence() {
-    saveCurrentView?.();
-    saveCurrentView = null;
-    detachAutosave?.();
-    detachAutosave = null;
+    columnTracking?.stop();
+    columnTracking = null;
     resizeWidthPersistence = null;
     gridApi = null;
   }
@@ -129,19 +164,13 @@
   function handleApiReady(ready: SvGridApi<never, TestResultGridRow>) {
     clearGridPersistence();
     gridApi = ready;
-
     // Keep fitColumns' effective widths out of autosaved state; only the
     // explicit widths reported by user resize actions belong in this view.
     resizeWidthPersistence = createUserResizeViewHost(ready);
-    const viewHost = resizeWidthPersistence.host;
-    const views = createNamedViews(viewHost, {
-      storage: searchGridViewStorage(),
-    });
-    views.load(AUTOSAVE_SLOT);
-    saveCurrentView = () => views.save(AUTOSAVE_SLOT);
-    detachAutosave = attachAutoSavedView(viewHost, views, {
-      skipRestore: true,
-    });
+    const widthHost = resizeWidthPersistence.host;
+    const defaults = Object.keys(optionalColumns);
+    columnPreferences.restore(ready, widthHost, defaults);
+    columnTracking = columnPreferences.track(ready, widthHost, defaults);
   }
 
   function toGridRows(results: TestResultSearchPageRow[]): TestResultGridRow[] {
@@ -157,6 +186,18 @@
       version: row.artefact.version,
       environmentBuildArchitecture: `${row.test_execution.environment.name} / ${row.artefact_build.architecture}`,
       testPlan: row.test_execution.test_plan,
+      family: familyLabel(row.artefact.family),
+      stage: row.artefact.stage === "" ? "(none)" : row.artefact.stage,
+      archived: row.artefact.archived ? "Yes" : "No",
+      executionStatus: row.test_execution.status.replaceAll("_", " "),
+      rerunRequested: row.test_execution.rerun_is_requested ? "Yes" : "No",
+      latestExecution: row.test_execution.execution_is_latest ? "Yes" : "No",
+      templateId: row.test_result.template_id || "—",
+      issues: row.test_result.issues,
+      reviewers: row.artefact.reviewers,
+      executionMetadata: row.test_execution.execution_metadata,
+      environment: row.test_execution.environment.name || "—",
+      architecture: row.artefact_build.architecture || "—",
       runHref: searchRunPath(row, data.artefactFamilies, searchBasePath),
     }));
   }
@@ -186,6 +227,14 @@
   let selectedDetails = $state<DetailsSelection | null>(null);
   let invalidatedDetails = $state<DetailsSelection | null>(null);
   let tableRegion = $state<HTMLElement | null>(null);
+  interface ValueSelection {
+    dataset: TestResultSearchPageResponse;
+    owner: string;
+    trigger: HTMLButtonElement;
+    values: SearchGridValues;
+  }
+  let valueSelection = $state.raw<ValueSelection | null>(null);
+  let invalidatedValueSelection: ValueSelection | null = null;
 
   type DraftKey =
     | "families"
@@ -200,6 +249,9 @@
     | "from_date"
     | "until_date";
   type TextListKey = Extract<DraftKey, SearchFilterListKey>;
+  type ListEntryKey = "artefact_versions" | "artefact_tracks" | "template_ids";
+  type SelectionLookupKey =
+    "artefacts" | "test_cases" | "environments" | "test_plans";
 
   function draftTextFor(filters: SearchFilters): Record<DraftKey, string> {
     return {
@@ -230,14 +282,24 @@
     { key: "test_plans", label: "Test plan" },
     { key: "template_ids", label: "Template ID" },
   ];
-  const commonFilterFields = filterFields.filter(
-    ({ key }) => key !== "template_ids",
-  );
-  const advancedTextFields = filterFields.filter(
-    ({ key }) => key === "template_ids",
-  );
+  const choiceLabels = {
+    families: "Family",
+    test_result_statuses: "Result status",
+  } as const;
+  type ChoiceKey = keyof typeof choiceLabels;
+  type DateKey = "from_date" | "until_date";
+  const dateBounds: { key: DateKey; label: string }[] = [
+    { key: "from_date", label: "From" },
+    { key: "until_date", label: "Until" },
+  ];
   let draftAdvanced = $state<SearchFilters>(emptySearchFilters());
+  type IdFilterKey = "issues" | "reviewer_ids";
+  let specificIdEntry = $state<Record<IdFilterKey, boolean>>({
+    issues: false,
+    reviewer_ids: false,
+  });
   let stageEntryText = $state("");
+  let customStageOpen = $state(false);
   let draftValues = $state<Record<DraftKey, string>>(
     draftTextFor(emptySearchFilters()),
   );
@@ -245,6 +307,8 @@
   let editedDraftKeys = $state<string[]>([]);
   let clearAllRequested = $state(false);
   let filterDrawerOpen = $state(false);
+  let selectionPickerGeneration = $state(0);
+  let searchNavigationPending = $state(false);
   let filterDrawerTrigger: HTMLButtonElement | null = null;
   let filterDrawerBody: HTMLDivElement | null = null;
   let filterDrawerFocusGeneration = 0;
@@ -257,7 +321,9 @@
   // Refreshing families hands the page new data objects even when the list is
   // unchanged; derive by value so that doesn't rerun the results request.
   const familyNamesKey = $derived(
-    data.familyNamesError ? null : JSON.stringify([...data.apiFamilyNames].sort()),
+    data.familyNamesError
+      ? null
+      : JSON.stringify([...data.apiFamilyNames].sort()),
   );
   const validatedFamilyNames = $derived<string[] | undefined>(
     familyNamesKey === null ? undefined : JSON.parse(familyNamesKey),
@@ -287,10 +353,19 @@
     return filters;
   });
   const stageOptions = $derived(
-    [
-      ...new Set(["", ...draftAdvanced.artefact_stages]),
-    ].sort((left, right) => left.localeCompare(right)),
+    [...new Set(["", ...draftAdvanced.artefact_stages])].sort((left, right) =>
+      left.localeCompare(right),
+    ),
   );
+  const familyOptions = $derived([
+    ...new Set([...data.apiFamilyNames, ...draftFilters.families]),
+  ]);
+  const resultStatusOptions = $derived([
+    ...new Set([
+      ...SEARCH_RESULT_STATUSES,
+      ...draftFilters.test_result_statuses,
+    ]),
+  ]);
   const executionStatuses = [
     "NOT_STARTED",
     "NOT_TESTED",
@@ -299,12 +374,6 @@
     "FAILED",
     "PASSED",
   ] as const;
-  const issueIds = $derived(
-    Array.isArray(draftAdvanced.issues) ? draftAdvanced.issues : [],
-  );
-  const reviewerIds = $derived(
-    Array.isArray(draftAdvanced.reviewer_ids) ? draftAdvanced.reviewer_ids : [],
-  );
   const draftFamilyValidationFailed = $derived(
     !clearAllRequested &&
       data.familyNamesError &&
@@ -433,16 +502,39 @@
 
   const columns: GridColumns<TestResultGridRow> = [
     {
+      id: "actions",
+      header: "Actions",
+      sortable: false,
+      filterable: false,
+      cell: ({ row }) =>
+        renderComponent(SearchGridActions, {
+          row: row.original,
+          ondetails: showDetails,
+        }),
+    },
+    {
       id: "created",
       header: "Created",
       field: "createdAt",
-      cell: ({ row }) => new Date(row.original.createdAt).toLocaleString(),
+      cell: ({ row }) => {
+        const timestamp = row.original.createdAt;
+        const date = new Date(timestamp);
+        return Number.isNaN(date.getTime())
+          ? timestamp
+          : date
+              .toISOString()
+              .replace("T", " ")
+              .replace(/\.\d{3}Z$/, "");
+      },
     },
+    optionalColumn("family"),
     {
       id: "artefact",
       header: "Artefact",
       field: "artefact",
     },
+    optionalColumn("stage"),
+    optionalColumn("archived"),
     {
       id: "testCase",
       header: "Test Case",
@@ -458,6 +550,9 @@
       header: "Test Execution ID",
       field: "execution",
     },
+    optionalColumn("executionStatus"),
+    optionalColumn("rerunRequested"),
+    optionalColumn("latestExecution"),
     {
       id: "status",
       header: "Status",
@@ -478,23 +573,104 @@
       header: "Environment / Build Architecture",
       field: "environmentBuildArchitecture",
     },
+    optionalColumn("architecture"),
+    optionalColumn("environment"),
     {
       id: "testPlan",
       header: "Test Plan",
       field: "testPlan",
     },
-    {
-      id: "actions",
-      header: "Actions",
-      sortable: false,
-      filterable: false,
-      cell: ({ row }) =>
-        renderComponent(SearchGridActions, {
-          row: row.original,
-          ondetails: showDetails,
-        }),
-    },
+    optionalColumn("templateId"),
+    valueColumn("issues"),
+    valueColumn("reviewers"),
+    valueColumn("executionMetadata"),
   ];
+
+  function valueColumn(
+    field: ValueColumn,
+  ): GridColumns<TestResultGridRow>[number] {
+    return {
+      ...optionalColumn(field),
+      cell: ({ row }) => {
+        const result = row.original;
+        const owner = `${result.id}:${field}`;
+        return renderComponent(SearchGridValueCell, {
+          count: result[field].length,
+          noun: valueNouns[field],
+          owner,
+          onshow: (trigger: HTMLButtonElement) =>
+            showValues(result, field, owner, trigger),
+        });
+      },
+    };
+  }
+
+  function showValues(
+    row: TestResultGridRow,
+    field: ValueColumn,
+    owner: string,
+    trigger: HTMLButtonElement,
+  ) {
+    if (!live || !currentResponse || !rows.includes(row)) return;
+    // Snapshot the items so reusing a virtualized cell cannot change the modal.
+    const items =
+      field === "issues"
+        ? row.issues.map(({ id, key, title }) => ({
+            label: key ? `#${id} · ${key}` : `#${id}`,
+            detail: title,
+            href: `${searchBasePath}/issues/${id}`,
+          }))
+        : field === "reviewers"
+          ? row.reviewers.map(({ id, name, launchpad_handle }) => ({
+              label: name || `#${id}`,
+              detail: launchpad_handle ? `@${launchpad_handle}` : undefined,
+            }))
+          : row.executionMetadata.map(({ category, value }) => ({
+              label: category,
+              detail: value,
+            }));
+    if (!items.length) return;
+    trigger.focus({ preventScroll: true });
+    invalidatedValueSelection = null;
+    valueSelection = {
+      dataset: currentResponse,
+      owner,
+      trigger,
+      values: {
+        heading: optionalColumns[field],
+        noun: valueNouns[field],
+        items,
+        headers:
+          field === "executionMetadata"
+            ? ["Category", "Value"]
+            : field === "issues"
+              ? ["Issue", "Title"]
+              : ["Reviewer", "Launchpad handle"],
+      },
+    };
+  }
+
+  function closeValues() {
+    const previous = valueSelection ?? invalidatedValueSelection;
+    valueSelection = null;
+    invalidatedValueSelection = null;
+    if (!live || !previous) return;
+    const { dataset, owner, trigger } = previous;
+    const target =
+      dataset === currentResponse &&
+      trigger.isConnected &&
+      trigger.dataset.searchValueOwner === owner
+        ? trigger
+        : tableRegion;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+  }
+
+  $effect.pre(() => {
+    if (valueSelection && valueSelection.dataset !== currentResponse) {
+      invalidatedValueSelection = valueSelection;
+      valueSelection = null;
+    }
+  });
 
   $effect.pre(() => {
     const key = searchFilterQueryKey(page.url.searchParams);
@@ -504,7 +680,9 @@
       draftFilterKey = key;
       draftValues = draftTextFor(parsed.filters);
       draftAdvanced = parsed.filters;
+      specificIdEntry = { issues: false, reviewer_ids: false };
       stageEntryText = "";
+      customStageOpen = false;
       editedDraftKeys = [];
       clearAllRequested = false;
     });
@@ -787,15 +965,29 @@
     const empty = emptySearchFilters();
     draftValues = draftTextFor(empty);
     draftAdvanced = empty;
+    specificIdEntry = { issues: false, reviewer_ids: false };
     stageEntryText = "";
+    customStageOpen = false;
     editedDraftKeys = [];
     clearAllRequested = true;
+    selectionPickerGeneration += 1;
   }
 
   function addExactStage() {
     if (stageEntryText.trim() === "") return;
     toggleStage(stageEntryText, true);
     stageEntryText = "";
+    customStageOpen = false;
+    filterDrawerBody
+      ?.querySelector<HTMLInputElement>("#filter-other-stage")
+      ?.focus();
+  }
+
+  function familyLabel(value: string) {
+    const family = data.artefactFamilies?.find(
+      (family) => family.name === value,
+    );
+    return family ? familyNavLabel(family) : value;
   }
 
   function toggleStage(stage: string, checked: boolean) {
@@ -825,12 +1017,9 @@
     editDraft(key);
   }
 
-  function setIdMode(
-    key: "issues" | "reviewer_ids",
-    mode: "ids" | "any" | "none",
-  ) {
-    if (mode === "ids") draftAdvanced[key] = [];
-    else draftAdvanced[key] = mode;
+  function setIdMode(key: IdFilterKey, mode: string) {
+    specificIdEntry[key] = mode === "ids";
+    draftAdvanced[key] = mode === "any" || mode === "none" ? mode : [];
     editDraft(key);
   }
 
@@ -847,6 +1036,7 @@
       ? draftAdvanced[key]
       : [];
     draftAdvanced[key] = existing.filter((value) => value !== id);
+    specificIdEntry[key] = true;
     editDraft(key);
   }
 
@@ -855,6 +1045,31 @@
     draftValues[key] = formatSearchFilterText([
       ...new Set([...current, ...values]),
     ]);
+    editDraft(key);
+  }
+
+  function toggleListChoice(key: ChoiceKey, value: string, checked: boolean) {
+    if (checked) addSuggestedValues(key, [value]);
+    else {
+      draftValues[key] = formatSearchFilterText(
+        splitSearchFilterText(draftValues[key]).filter(
+          (item) => item !== value,
+        ),
+      );
+      editDraft(key);
+    }
+  }
+
+  function datePickerValue(value: string) {
+    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)
+      ? value.slice(0, -1)
+      : "";
+  }
+
+  function setDateBound(key: DateKey, value: string) {
+    draftValues[key] = value
+      ? `${value.length === 16 ? `${value}:00` : value}Z`
+      : "";
     editDraft(key);
   }
 
@@ -897,14 +1112,15 @@
     trigger: HTMLButtonElement,
     filterKey?: string,
   ) {
-    ++filterDrawerFocusGeneration;
+    const generation = ++filterDrawerFocusGeneration;
     filterDrawerTrigger = trigger;
+    const opening = !filterDrawerOpen;
     filterDrawerOpen = true;
     // Draft families are validated against the cached list, so refresh it
     // once per opening to accept families created since it was loaded.
-    void refreshFamilies();
+    if (opening) void refreshFamilies();
     await tick();
-    if (!filterDrawerOpen) return;
+    if (!filterDrawerOpen || generation !== filterDrawerFocusGeneration) return;
 
     const group = filterKey
       ? filterDrawerBody?.querySelector<HTMLElement>(
@@ -914,6 +1130,8 @@
     if (group && filterKey) {
       scrollFilterDrawerTo(group);
       highlightFilter(filterKey);
+    } else if (filterDrawerBody) {
+      filterDrawerBody.scrollTop = 0;
     }
     const target =
       filterKey === "execution_metadata"
@@ -930,7 +1148,8 @@
   }
 
   async function openFilterDrawer(event: MouseEvent) {
-    await showFilterDrawer(event.currentTarget as HTMLButtonElement);
+    if (filterDrawerOpen) restoreFilterDrawerFocus();
+    else await showFilterDrawer(event.currentTarget as HTMLButtonElement);
   }
 
   function openFilterForFilter(key: string, trigger: HTMLButtonElement) {
@@ -959,38 +1178,193 @@
     restoreFilterDrawerFocus();
   }
 
-  async function submitSearch(event: SubmitEvent) {
-    event.preventDefault();
-    if (!canApplySearch) return;
+  async function applySearch(filters: SearchFilters) {
+    if (searchNavigationPending) return;
     const target = new SvelteURL(page.url.href);
     target.search = serializeSearchFilters(
-      draftFilters,
+      filters,
       page.url.searchParams,
     ).toString();
     navigationError = false;
     if (target.href === page.url.href) {
       retryGeneration += 1;
-      restoreFilterDrawerFocus();
+      if (filterDrawerOpen) restoreFilterDrawerFocus();
       return;
     }
+    searchNavigationPending = true;
     try {
       await goto(target);
+      if (filterDrawerOpen) restoreFilterDrawerFocus();
     } catch {
       navigationError = true;
+    } finally {
+      searchNavigationPending = false;
     }
-    restoreFilterDrawerFocus();
   }
 
-  function canClearDrafts() {
-    return (
-      !searchFiltersEqual(draftFilters, emptySearchFilters()) ||
-      filterState.problems.length > 0 ||
-      filterFields.some(({ key }) => page.url.searchParams.has(key)) ||
-      page.url.searchParams.has("from_date") ||
-      page.url.searchParams.has("until_date")
-    );
+  function submitSearch(event: SubmitEvent) {
+    event.preventDefault();
+    if (canApplySearch) void applySearch(draftFilters);
   }
+
+  function clearSearch() {
+    if (searchNavigationPending) return;
+    clearDrafts();
+    void applySearch(emptySearchFilters());
+  }
+
+  const canClearSearch = $derived(
+    isInvalid ||
+      pageState.page > 1 ||
+      !searchFiltersEqual(draftFilters, emptySearchFilters()) ||
+      !searchFiltersEqual(appliedFilters, emptySearchFilters()),
+  );
 </script>
+
+{#snippet choices(key: ChoiceKey, options: string[])}
+  <fieldset
+    class="filter-control advanced-control"
+    data-search-filter-key={key}
+    class:filter-group-highlighted={highlightedFilterKey === key}
+  >
+    <legend class="filter-heading">{choiceLabels[key]}</legend>
+    {#if key === "families" && data.familyNamesError}
+      <p class="filter-hint">Could not load the available families.</p>
+      <Button
+        type="button"
+        density="dense"
+        disabled={familyRefreshPending}
+        onclick={refreshFamilies}>Retry family list</Button
+      >
+    {/if}
+    <div class="choice-list">
+      {#each options as option (option)}
+        <label>
+          <Checkbox
+            name={key}
+            value={option}
+            checked={draftFilters[key].includes(option)}
+            onchange={(event) =>
+              toggleListChoice(key, option, event.currentTarget.checked)}
+          />
+          {key === "families"
+            ? familyLabel(option)
+            : SEARCH_RESULT_STATUSES.some((status) => status === option)
+              ? option[0]?.toUpperCase() + option.slice(1).toLowerCase()
+              : `Unsupported: ${option}`}
+        </label>
+      {/each}
+    </div>
+  </fieldset>
+{/snippet}
+
+{#snippet textFilter(key: ListEntryKey, label: string)}
+  <div
+    class="filter-control"
+    data-search-filter-key={key}
+    class:filter-group-highlighted={highlightedFilterKey === key}
+  >
+    <label class="filter-heading" for="filter-{key}">{label}</label>
+    <Textarea
+      id="filter-{key}"
+      name={key}
+      rows={[1, 8]}
+      aria-describedby="filter-{key}-hint"
+      bind:value={draftValues[key]}
+      oninput={() => editDraft(key)}
+    />
+    <p id="filter-{key}-hint" class="filter-hint">Enter one value per line.</p>
+  </div>
+{/snippet}
+
+{#snippet idFilter(
+  key: IdFilterKey,
+  title: string,
+  label: string,
+  singular: string,
+)}
+  {@const value = draftAdvanced[key]}
+  {@const mode = Array.isArray(value)
+    ? value.length || specificIdEntry[key]
+      ? "ids"
+      : ""
+    : value}
+  <fieldset
+    class="filter-control advanced-control"
+    data-search-filter-key={key}
+    class:filter-group-highlighted={highlightedFilterKey === key}
+  >
+    <legend class="filter-heading">{title}</legend>
+    <Select
+      name={`${key}-mode`}
+      aria-label={`${title} filter mode`}
+      density="dense"
+      value={mode}
+      onchange={(event) => setIdMode(key, event.currentTarget.value)}
+    >
+      <option value="">No filter</option>
+      <option value="any">Has any {singular}</option>
+      <option value="none">Has no {singular}</option>
+      <option value="ids">Specific IDs</option>
+    </Select>
+    {#if mode === "ids" && Array.isArray(value)}
+      <SearchSuggestionPicker
+        field={key}
+        onselect={(values) => addIds(key, values)}
+      />
+      {#if value.length}
+        <ul class="selected-ids" aria-label={`Selected ${singular} IDs`}>
+          {#each value as id (id)}
+            <li>
+              {label} #{id}
+              <Button
+                type="button"
+                density="dense"
+                aria-label={`Remove ${singular} ${id}`}
+                onclick={() => removeId(key, id)}>Remove</Button
+              >
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    {/if}
+  </fieldset>
+{/snippet}
+
+{#snippet selectionLookup(key: SelectionLookupKey, label: string)}
+  <section
+    class="filter-control"
+    data-search-filter-key={key}
+    class:filter-group-highlighted={highlightedFilterKey === key}
+    aria-labelledby="search-{key}-label"
+  >
+    <h3 id="search-{key}-label" class="filter-heading">{label}</h3>
+    {#key selectionPickerGeneration}
+      <SearchSuggestionPicker
+        field={key}
+        families={draftFilters.families}
+        onselect={(values) => addSuggestedValues(key, values)}
+        selection={{
+          values: draftFilters[key],
+          onremove: (value) => {
+            draftValues[key] = formatSearchFilterText(
+              draftFilters[key].filter((item) => item !== value),
+            );
+            editDraft(key);
+          },
+        }}
+      />
+    {/key}
+  </section>
+{/snippet}
+
+<svelte:head><title>Search | Test Observer</title></svelte:head>
+
+<svelte:window onpagehide={() => columnTracking?.flush()} />
+
+<div class="search-loading-status" role="status" aria-live="polite">
+  {isLoading ? "Loading test results…" : ""}
+</div>
 
 <section
   class="results-page"
@@ -1000,498 +1374,350 @@
   tabindex="-1"
   bind:this={tableRegion}
 >
-  <h1 id="page-title" class="page-title">Search Results (WIP)</h1>
+  <h1 id="page-title" class="page-title">Search</h1>
 
   <div class="filter-toolbar" role="group" aria-label="Test result filters">
-    <button
-      class="pager-button filters-toggle"
+    <Button
+      density="dense"
       type="button"
       aria-haspopup="dialog"
       aria-controls={filterDrawerId}
       aria-expanded={filterDrawerOpen}
-      onclick={openFilterDrawer}>Filters</button
+      onclick={openFilterDrawer}>Filters</Button
     >
+    <form
+      class="filter-actions"
+      aria-label="Apply search filters"
+      onsubmit={submitSearch}
+    >
+      <Button
+        type="submit"
+        density="dense"
+        severity="brand"
+        disabled={!canApplySearch || searchNavigationPending}
+      >
+        {#snippet iconLeft()}<SearchIcon />{/snippet}
+        Search
+      </Button>
+      {#if canClearSearch}
+        <Button
+          type="button"
+          density="dense"
+          class="clear-all-button"
+          onclick={clearSearch}
+          disabled={searchNavigationPending}>Clear all</Button
+        >
+      {/if}
+    </form>
   </div>
 
   {#if !isInvalid}
     <AppliedSearchFilterChips
       filters={appliedFilters}
+      {familyLabel}
       onselect={openFilterForFilter}
     />
   {/if}
 
-  <SidePanel
+  <dialog
     id={filterDrawerId}
     class="search-filter-panel"
     aria-labelledby={filterDrawerTitleId}
-    bind:open={filterDrawerOpen}
-    onclose={restoreFilterDrawerFocus}
+    open={filterDrawerOpen}
     onkeydown={handleFilterDrawerKeydown}
   >
-    {#snippet children(commandfor, close)}
-      <SidePanel.Content>
-        <form
-          class="filter-form"
-          aria-label="Test result search filters"
-          onsubmit={submitSearch}
+    <header class="filter-panel-header">
+      <h2 id={filterDrawerTitleId}>Test result filters</h2>
+      <Button
+        type="button"
+        density="dense"
+        aria-label="Close filters"
+        onclick={restoreFilterDrawerFocus}>Close</Button
+      >
+    </header>
+    <div class="filter-panel-body" bind:this={filterDrawerBody}>
+      {#if draftProblems.length > 0}
+        <div
+          class="state-message error-message filter-draft-errors"
+          role="alert"
         >
-          <SidePanel.Content.Header>
-            <h2 id={filterDrawerTitleId}>Test result filters</h2>
-            <SidePanel.Content.Header.CloseButton
-              {commandfor}
-              command="close"
-              aria-label="Close filters"
-              onclick={restoreFilterDrawerFocus}
-            />
-          </SidePanel.Content.Header>
-          <div class="filter-panel-body" bind:this={filterDrawerBody}>
-            <p class="filter-guidance">
-              Draft changes apply only when you choose Search. Values within a
-              field are ORed; separate fields are combined. For multiline
-              values, use <code>\n</code> and <code>\r</code> for line breaks
-              and
-              <code>\\</code> for a literal backslash.
-            </p>
-            {#if draftProblems.length > 0}
-              <div
-                class="state-message error-message filter-draft-errors"
-                role="alert"
-              >
-                <h2>Invalid filter draft</h2>
-                <ul>
-                  {#each draftProblems as problem (problem)}<li>
-                      {problem}
-                    </li>{/each}
-                </ul>
-                <p>
-                  No request was sent. Correct the filter values before
-                  searching.
-                </p>
-                {#if draftFamilyValidationFailed}
-                  <button
-                    class="retry-button"
-                    type="button"
-                    disabled={familyRefreshPending}
-                    onclick={refreshFamilies}>Retry</button
+          <h2>Invalid filter draft</h2>
+          <ul>
+            {#each draftProblems as problem (problem)}<li>
+                {problem}
+              </li>{/each}
+          </ul>
+          <p>
+            No request was sent. Correct the filter values before searching.
+          </p>
+          {#if draftFamilyValidationFailed}
+            <button
+              class="retry-button"
+              type="button"
+              disabled={familyRefreshPending}
+              onclick={refreshFamilies}>Retry</button
+            >
+          {/if}
+        </div>
+      {/if}
+      <section class="created-section" aria-labelledby="search-created-label">
+        <h3 id="search-created-label" class="filter-heading">Created</h3>
+        <div class="date-bounds">
+          {#each dateBounds as { key, label } (key)}
+            <div
+              class="filter-control"
+              data-search-filter-key={key}
+              class:filter-group-highlighted={highlightedFilterKey === key}
+            >
+              <label for="filter-{key}">{label}</label>
+              <input
+                id="filter-{key}"
+                name={key}
+                type="datetime-local"
+                step="1"
+                aria-describedby="search-created-note"
+                value={datePickerValue(draftValues[key])}
+                oninput={(event) =>
+                  setDateBound(key, event.currentTarget.value)}
+              />
+              {#if draftValues[key]}
+                {#if !datePickerValue(draftValues[key])}
+                  <span class="filter-hint"
+                    >Current value: <code>{draftValues[key]}</code></span
                   >
                 {/if}
-              </div>
-            {/if}
-            <section
-              class="filter-section"
-              aria-labelledby="common-filters-title"
-            >
-              <h3 id="common-filters-title">Common filters</h3>
-              <div class="filter-grid">
-                {#each commonFilterFields as field (field.key)}
-                  <div
-                    class="filter-control"
-                    data-search-filter-key={field.key}
-                    class:filter-group-highlighted={highlightedFilterKey ===
-                      field.key}
-                  >
-                    <label for="filter-{field.key}">{field.label}</label>
-                    <textarea
-                      id="filter-{field.key}"
-                      name={field.key}
-                      autocomplete="off"
-                      rows="2"
-                      placeholder="Exact value(s), one per line"
-                      bind:value={draftValues[field.key]}
-                      oninput={() => editDraft(field.key)}></textarea>
-                    {#if field.key === "artefacts" || field.key === "environments" || field.key === "test_cases" || field.key === "test_plans"}
-                      <SearchSuggestionPicker
-                        field={field.key}
-                        families={draftFilters.families}
-                        onselect={(values) =>
-                          addSuggestedValues(field.key, values)}
-                      />
-                    {/if}
-                  </div>
-                {/each}
-                <label
-                  class="filter-control"
-                  for="filter-from-date"
-                  data-search-filter-key="from_date"
-                  class:filter-group-highlighted={highlightedFilterKey ===
-                    "from_date"}
+                <button
+                  type="button"
+                  class="clear-date"
+                  onclick={() => setDateBound(key, "")}
+                  >Clear {label.toLowerCase()} date</button
                 >
-                  Created from (UTC)
-                  <input
-                    id="filter-from-date"
-                    name="from_date"
-                    type="text"
-                    autocomplete="off"
-                    placeholder="2026-01-02T03:04:05Z"
-                    bind:value={draftValues.from_date}
-                    oninput={() => editDraft("from_date")}
-                  />
-                </label>
-                <label
-                  class="filter-control"
-                  for="filter-until-date"
-                  data-search-filter-key="until_date"
-                  class:filter-group-highlighted={highlightedFilterKey ===
-                    "until_date"}
-                >
-                  Created to (UTC)
-                  <input
-                    id="filter-until-date"
-                    name="until_date"
-                    type="text"
-                    autocomplete="off"
-                    placeholder="2026-01-02T03:04:05Z"
-                    bind:value={draftValues.until_date}
-                    oninput={() => editDraft("until_date")}
-                  />
-                </label>
-              </div>
-              <p class="section-note">
-                Created date bounds are inclusive ISO-8601 timestamps.
-              </p>
-            </section>
+              {/if}
+            </div>
+          {/each}
+        </div>
+        <p id="search-created-note" class="filter-hint">
+          All times are in UTC.
+        </p>
+      </section>
 
-            <section
-              class="filter-section"
-              aria-labelledby="advanced-filters-title"
-            >
-              <h3 id="advanced-filters-title">Advanced filters</h3>
-              <div class="filter-grid">
-                {#each advancedTextFields as field (field.key)}
-                  <div
-                    class="filter-control"
-                    data-search-filter-key={field.key}
-                    class:filter-group-highlighted={highlightedFilterKey ===
-                      field.key}
-                  >
-                    <label for="filter-{field.key}">{field.label}</label>
-                    <textarea
-                      id="filter-{field.key}"
-                      name={field.key}
-                      autocomplete="off"
-                      rows="2"
-                      placeholder="Exact value(s), one per line"
-                      bind:value={draftValues[field.key]}
-                      oninput={() => editDraft(field.key)}></textarea>
-                  </div>
-                {/each}
-                <fieldset
-                  class="filter-control advanced-control wide-control"
-                  data-search-filter-key="artefact_stages"
-                  class:filter-group-highlighted={highlightedFilterKey ===
-                    "artefact_stages"}
-                >
-                  <legend>Artefact stage</legend>
-                  <div class="choice-list">
-                    {#each stageOptions as stage (stage)}
-                      <label>
-                        <input
-                          type="checkbox"
-                          name="artefact_stages"
-                          value={stage}
-                          checked={draftAdvanced.artefact_stages.includes(
-                            stage,
-                          )}
-                          onchange={(event) =>
-                            toggleStage(stage, event.currentTarget.checked)}
-                        />
-                        {stage === "" ? "(none)" : stage}
-                      </label>
-                    {/each}
-                  </div>
-                  <p class="section-note">
-                    (none) matches an explicitly empty stage. Add exact stages
-                    to filter by their values.
-                  </p>
-                  <label for="filter-stage-entry">Exact stage</label>
-                  <div class="inline-entry">
-                    <input
-                      id="filter-stage-entry"
-                      autocomplete="off"
-                      bind:value={stageEntryText}
-                    />
-                    <button
-                      type="button"
-                      class="pager-button"
-                      onclick={addExactStage}
-                      disabled={!stageEntryText.trim()}>Add</button
-                    >
-                  </div>
-                </fieldset>
-                <fieldset
-                  class="filter-control advanced-control"
-                  data-search-filter-key="test_execution_statuses"
-                  class:filter-group-highlighted={highlightedFilterKey ===
-                    "test_execution_statuses"}
-                >
-                  <legend>Execution status</legend>
-                  <div class="choice-list">
-                    {#each executionStatuses as status (status)}
-                      <label>
-                        <input
-                          type="checkbox"
-                          name="test_execution_statuses"
-                          value={status}
-                          checked={draftAdvanced.test_execution_statuses.includes(
-                            status,
-                          )}
-                          onchange={(event) =>
-                            toggleExecutionStatus(
-                              status,
-                              event.currentTarget.checked,
-                            )}
-                        />
-                        {status.replaceAll("_", " ")}
-                      </label>
-                    {/each}
-                    {#each draftAdvanced.test_execution_statuses.filter((status) => !executionStatuses.includes(status as (typeof executionStatuses)[number])) as status (status)}
-                      <label>
-                        <input
-                          type="checkbox"
-                          checked
-                          onchange={(event) =>
-                            toggleExecutionStatus(
-                              status as (typeof executionStatuses)[number],
-                              event.currentTarget.checked,
-                            )}
-                        />
-                        Unsupported: {status}
-                      </label>
-                    {/each}
-                  </div>
-                </fieldset>
-                <label
-                  class="filter-control"
-                  for="filter-artefact-is-archived"
-                  data-search-filter-key="artefact_is_archived"
-                  class:filter-group-highlighted={highlightedFilterKey ===
-                    "artefact_is_archived"}
-                >
-                  Artefact archived
-                  <select
-                    id="filter-artefact-is-archived"
-                    name="artefact_is_archived"
-                    value={draftAdvanced.artefact_is_archived === null
-                      ? ""
-                      : String(draftAdvanced.artefact_is_archived)}
-                    onchange={(event) =>
-                      setBooleanFilter(
-                        "artefact_is_archived",
-                        event.currentTarget.value,
-                      )}
-                  >
-                    <option value="">Any</option><option value="true"
-                      >Yes</option
-                    ><option value="false">No</option>
-                  </select>
-                </label>
-                <label
-                  class="filter-control"
-                  for="filter-rerun-is-requested"
-                  data-search-filter-key="rerun_is_requested"
-                  class:filter-group-highlighted={highlightedFilterKey ===
-                    "rerun_is_requested"}
-                >
-                  Rerun requested
-                  <select
-                    id="filter-rerun-is-requested"
-                    name="rerun_is_requested"
-                    value={draftAdvanced.rerun_is_requested === null
-                      ? ""
-                      : String(draftAdvanced.rerun_is_requested)}
-                    onchange={(event) =>
-                      setBooleanFilter(
-                        "rerun_is_requested",
-                        event.currentTarget.value,
-                      )}
-                  >
-                    <option value="">Any</option><option value="true"
-                      >Yes</option
-                    ><option value="false">No</option>
-                  </select>
-                </label>
-                <label
-                  class="filter-control"
-                  for="filter-execution-is-latest"
-                  data-search-filter-key="execution_is_latest"
-                  class:filter-group-highlighted={highlightedFilterKey ===
-                    "execution_is_latest"}
-                >
-                  Execution version
-                  <select
-                    id="filter-execution-is-latest"
-                    name="execution_is_latest"
-                    value={draftAdvanced.execution_is_latest === null
-                      ? ""
-                      : String(draftAdvanced.execution_is_latest)}
-                    onchange={(event) =>
-                      setBooleanFilter(
-                        "execution_is_latest",
-                        event.currentTarget.value,
-                      )}
-                  >
-                    <option value="">Any</option><option value="true"
-                      >Latest only</option
-                    ><option value="false">Older only</option>
-                  </select>
-                </label>
-                <fieldset
-                  class="filter-control advanced-control"
-                  data-search-filter-key="issues"
-                  class:filter-group-highlighted={highlightedFilterKey ===
-                    "issues"}
-                >
-                  <legend>Issues</legend>
-                  <div class="choice-list">
-                    <label
-                      ><input
-                        type="radio"
-                        name="issues-mode"
-                        value="ids"
-                        checked={Array.isArray(draftAdvanced.issues)}
-                        onchange={() => setIdMode("issues", "ids")}
-                      /> Specific IDs</label
-                    >
-                    <label
-                      ><input
-                        type="radio"
-                        name="issues-mode"
-                        value="any"
-                        checked={draftAdvanced.issues === "any"}
-                        onchange={() => setIdMode("issues", "any")}
-                      /> Has any issue</label
-                    >
-                    <label
-                      ><input
-                        type="radio"
-                        name="issues-mode"
-                        value="none"
-                        checked={draftAdvanced.issues === "none"}
-                        onchange={() => setIdMode("issues", "none")}
-                      /> Has no issue</label
-                    >
-                  </div>
-                  {#if Array.isArray(draftAdvanced.issues)}
-                    <SearchSuggestionPicker
-                      field="issues"
-                      onselect={(values) => addIds("issues", values)}
-                    />
-                    <ul class="selected-ids" aria-label="Selected issue IDs">
-                      {#each issueIds as id (id)}<li>
-                          Issue #{id}
-                          <button
-                            type="button"
-                            aria-label="Remove issue {id}"
-                            onclick={() => removeId("issues", id)}
-                            >Remove</button
-                          >
-                        </li>{/each}
-                    </ul>
-                  {/if}
-                </fieldset>
-                <fieldset
-                  class="filter-control advanced-control"
-                  data-search-filter-key="reviewer_ids"
-                  class:filter-group-highlighted={highlightedFilterKey ===
-                    "reviewer_ids"}
-                >
-                  <legend>Reviewers</legend>
-                  <div class="choice-list">
-                    <label
-                      ><input
-                        type="radio"
-                        name="reviewer_ids-mode"
-                        value="ids"
-                        checked={Array.isArray(draftAdvanced.reviewer_ids)}
-                        onchange={() => setIdMode("reviewer_ids", "ids")}
-                      /> Specific IDs</label
-                    >
-                    <label
-                      ><input
-                        type="radio"
-                        name="reviewer_ids-mode"
-                        value="any"
-                        checked={draftAdvanced.reviewer_ids === "any"}
-                        onchange={() => setIdMode("reviewer_ids", "any")}
-                      /> Has any reviewer</label
-                    >
-                    <label
-                      ><input
-                        type="radio"
-                        name="reviewer_ids-mode"
-                        value="none"
-                        checked={draftAdvanced.reviewer_ids === "none"}
-                        onchange={() => setIdMode("reviewer_ids", "none")}
-                      /> Has no reviewer</label
-                    >
-                  </div>
-                  {#if Array.isArray(draftAdvanced.reviewer_ids)}
-                    <SearchSuggestionPicker
-                      field="reviewer_ids"
-                      onselect={(values) => addIds("reviewer_ids", values)}
-                    />
-                    <ul class="selected-ids" aria-label="Selected reviewer IDs">
-                      {#each reviewerIds as id (id)}<li>
-                          Reviewer #{id}
-                          <button
-                            type="button"
-                            aria-label="Remove reviewer {id}"
-                            onclick={() => removeId("reviewer_ids", id)}
-                            >Remove</button
-                          >
-                        </li>{/each}
-                    </ul>
-                  {/if}
-                </fieldset>
-                <div
-                  class="filter-control metadata-control wide-control"
-                  data-search-filter-key="execution_metadata"
-                  class:filter-group-highlighted={highlightedFilterKey ===
-                    "execution_metadata"}
-                >
-                  <span class="control-label">Execution metadata</span>
-                  <SearchMetadataEditor
-                    bind:value={draftAdvanced.execution_metadata}
-                    onedit={() => editDraft("execution_metadata")}
-                  />
-                </div>
-              </div>
-              <p class="section-note">
-                Specific Issue and Reviewer IDs are ORed; use any/none instead
-                when filtering for presence or absence.
-              </p>
-            </section>
-          </div>
-          <SidePanel.Content.Footer>
-            <button
-              class="pager-button drawer-close-button"
-              type="button"
-              onclick={() => {
-                close();
-                restoreFilterDrawerFocus();
-              }}>Close</button
-            >
-            {#if canClearDrafts()}
-              <button
-                class="pager-button clear-all-button"
+      {@render choices("families", familyOptions)}
+
+      {@render selectionLookup("artefacts", "Artefact")}
+
+      <fieldset
+        class="filter-control advanced-control"
+        data-search-filter-key="artefact_stages"
+        class:filter-group-highlighted={highlightedFilterKey ===
+          "artefact_stages"}
+      >
+        <legend class="filter-heading">Stage</legend>
+        <div class="choice-list">
+          {#each stageOptions as stage (stage)}
+            <label>
+              <Checkbox
+                name="artefact_stages"
+                value={stage}
+                checked={draftAdvanced.artefact_stages.includes(stage)}
+                onchange={(event) =>
+                  toggleStage(stage, event.currentTarget.checked)}
+              />
+              {stage === "" ? "(none)" : stage}
+            </label>
+          {/each}
+          <label>
+            <Checkbox
+              id="filter-other-stage"
+              checked={customStageOpen}
+              onchange={(event) => {
+                customStageOpen = event.currentTarget.checked;
+                if (!customStageOpen) stageEntryText = "";
+              }}
+            />
+            Other
+          </label>
+          {#if customStageOpen}
+            <div class="inline-entry other-stage-entry">
+              <TextInput
+                id="filter-stage-entry"
+                aria-label="Custom stage"
+                density="dense"
+                autocomplete="off"
+                bind:value={stageEntryText}
+                onkeydown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    addExactStage();
+                  }
+                }}
+              />
+              <Button
                 type="button"
-                onclick={clearDrafts}>Clear all</button
+                density="dense"
+                onclick={addExactStage}
+                disabled={!stageEntryText.trim()}>Add</Button
               >
-            {/if}
-            <button
-              class="pager-button search-button"
-              type="submit"
-              disabled={!canApplySearch}>Search</button
-            >
-          </SidePanel.Content.Footer>
-        </form>
-      </SidePanel.Content>
-    {/snippet}
-  </SidePanel>
+            </div>
+          {/if}
+        </div>
+        <p class="filter-hint">
+          Note: (none) matches an explicitly empty stage.
+        </p>
+      </fieldset>
+
+      <div
+        class="filter-control"
+        data-search-filter-key="artefact_is_archived"
+        class:filter-group-highlighted={highlightedFilterKey ===
+          "artefact_is_archived"}
+      >
+        <label class="filter-heading" for="filter-artefact-is-archived"
+          >Archived</label
+        >
+        <Select
+          id="filter-artefact-is-archived"
+          name="artefact_is_archived"
+          density="dense"
+          value={draftAdvanced.artefact_is_archived === null
+            ? ""
+            : String(draftAdvanced.artefact_is_archived)}
+          onchange={(event) =>
+            setBooleanFilter("artefact_is_archived", event.currentTarget.value)}
+        >
+          <option value="">Any</option>
+          <option value="false">No</option>
+          <option value="true">Yes</option>
+        </Select>
+      </div>
+
+      {@render selectionLookup("test_cases", "Test Case")}
+
+      <fieldset
+        class="filter-control advanced-control"
+        data-search-filter-key="test_execution_statuses"
+        class:filter-group-highlighted={highlightedFilterKey ===
+          "test_execution_statuses"}
+      >
+        <legend class="filter-heading">Execution Status</legend>
+        <div class="choice-list">
+          {#each executionStatuses as status (status)}
+            <label>
+              <Checkbox
+                name="test_execution_statuses"
+                value={status}
+                checked={draftAdvanced.test_execution_statuses.includes(status)}
+                onchange={(event) =>
+                  toggleExecutionStatus(status, event.currentTarget.checked)}
+              />
+              {status.charAt(0) +
+                status.slice(1).toLowerCase().replaceAll("_", " ")}
+            </label>
+          {/each}
+          {#each draftAdvanced.test_execution_statuses.filter((status) => !executionStatuses.includes(status as (typeof executionStatuses)[number])) as status (status)}
+            <label>
+              <Checkbox
+                checked
+                onchange={(event) =>
+                  toggleExecutionStatus(
+                    status as (typeof executionStatuses)[number],
+                    event.currentTarget.checked,
+                  )}
+              />
+              Unsupported: {status}
+            </label>
+          {/each}
+        </div>
+      </fieldset>
+
+      <div
+        class="filter-control"
+        data-search-filter-key="rerun_is_requested"
+        class:filter-group-highlighted={highlightedFilterKey ===
+          "rerun_is_requested"}
+      >
+        <label class="filter-heading" for="filter-rerun-is-requested"
+          >Rerun Requested</label
+        >
+        <Select
+          id="filter-rerun-is-requested"
+          name="rerun_is_requested"
+          density="dense"
+          value={draftAdvanced.rerun_is_requested === null
+            ? ""
+            : String(draftAdvanced.rerun_is_requested)}
+          onchange={(event) =>
+            setBooleanFilter("rerun_is_requested", event.currentTarget.value)}
+        >
+          <option value="">Any</option>
+          <option value="false">No</option>
+          <option value="true">Yes</option>
+        </Select>
+      </div>
+
+      <div
+        class="filter-control"
+        data-search-filter-key="execution_is_latest"
+        class:filter-group-highlighted={highlightedFilterKey ===
+          "execution_is_latest"}
+      >
+        <label class="filter-heading" for="filter-execution-is-latest"
+          >Latest Execution</label
+        >
+        <Select
+          id="filter-execution-is-latest"
+          name="execution_is_latest"
+          density="dense"
+          value={draftAdvanced.execution_is_latest === null
+            ? ""
+            : String(draftAdvanced.execution_is_latest)}
+          onchange={(event) =>
+            setBooleanFilter("execution_is_latest", event.currentTarget.value)}
+        >
+          <option value="">Any</option>
+          <option value="false">No</option>
+          <option value="true">Yes</option>
+        </Select>
+      </div>
+
+      {@render choices("test_result_statuses", resultStatusOptions)}
+
+      {@render textFilter("artefact_tracks", "Track")}
+
+      {@render textFilter("artefact_versions", "Version")}
+
+      {@render selectionLookup("environments", "Environment")}
+
+      {@render selectionLookup("test_plans", "Test Plan")}
+
+      {@render textFilter("template_ids", "Template ID")}
+
+      {@render idFilter("issues", "Issues", "Issue", "issue")}
+
+      {@render idFilter("reviewer_ids", "Reviewers", "Reviewer", "reviewer")}
+
+      <section
+        class="filter-control metadata-control"
+        aria-labelledby="search-metadata-heading"
+        data-search-filter-key="execution_metadata"
+        class:filter-group-highlighted={highlightedFilterKey ===
+          "execution_metadata"}
+      >
+        <h3 id="search-metadata-heading" class="filter-heading">
+          Execution Metadata
+        </h3>
+        <SearchMetadataEditor
+          bind:value={draftAdvanced.execution_metadata}
+          onedit={() => editDraft("execution_metadata")}
+        />
+      </section>
+    </div>
+  </dialog>
 
   {#if unapplied}
     <p class="draft-notice" role="status">
-      Changes not applied. Search to update results.
+      {rows.length > 0
+        ? "Results for previous query. Search to apply your changes."
+        : "Changes not applied. Search to update results."}
     </p>
   {/if}
   {#if draftProblems.length > 0 && !filterDrawerOpen}
@@ -1535,11 +1761,7 @@
     </div>
   {:else}
     <div class="grid-region" aria-busy={isLoading}>
-      {#if isLoading}
-        <p class="state-message" role="status" aria-live="polite">
-          Loading test results…
-        </p>
-      {:else if isFailed}
+      {#if isFailed}
         <div class="state-message error-message" role="alert">
           {#if resultsFailure === "login-required"}
             <p>You need to be logged in to search test results.</p>
@@ -1571,44 +1793,47 @@
             >
           {/if}
         </div>
+      {:else if isLoading || rows.length > 0}
+        <div
+          class="grid-wrapper"
+          role="region"
+          aria-label="Search results table"
+          inert={isLoading}
+          use:trackColumnWidthActions
+          use:cleanupGridPersistence
+        >
+          <SvGrid
+            data={rows}
+            {columns}
+            loading={isLoading}
+            loadingOverlay
+            containerHeight="100%"
+            fitColumns
+            getRowId={(row) => String(row.id)}
+            sortable={false}
+            filterable={false}
+            filterMode="none"
+            showGlobalFilter={false}
+            showColumnFilters={false}
+            showFilterRow={false}
+            showPagination={false}
+            pageable={false}
+            selectionMode="none"
+            showRowSelection={false}
+            contextMenu={false}
+            virtualization
+            columnVirtualization={false}
+            columnResize
+            onColumnResize={handleColumnResize}
+            onApiReady={handleApiReady}
+            enableRowHover
+            rowResize={false}
+          />
+        </div>
       {:else if currentResponse}
-        {#if rows.length === 0}
-          <p class="state-message" role="status">No test results found.</p>
-        {:else}
-          <div
-            class="grid-wrapper"
-            role="region"
-            aria-label="Search results table"
-            use:trackColumnWidthActions
-            use:cleanupGridPersistence
-          >
-            <SvGrid
-              data={rows}
-              {columns}
-              containerHeight="100%"
-              fitColumns
-              getRowId={(row) => String(row.id)}
-              sortable={false}
-              filterable={false}
-              filterMode="none"
-              showGlobalFilter={false}
-              showColumnFilters={false}
-              showFilterRow={false}
-              showPagination={false}
-              pageable={false}
-              selectionMode="none"
-              showRowSelection={false}
-              contextMenu={false}
-              virtualization
-              columnVirtualization={false}
-              columnResize
-              onColumnResize={handleColumnResize}
-              onApiReady={handleApiReady}
-              enableRowHover
-              rowResize={false}
-            />
-          </div>
-        {/if}
+        <p class="state-message" role="status">
+          No test results match the applied filters.
+        </p>
       {/if}
     </div>
 
@@ -1616,6 +1841,8 @@
       <nav class="pager" aria-label="Test result pages">
         <span class="range" role="status" aria-live="polite">
           {searchPageRangeLabel(range)}
+          {#if rows.length > 0}
+            · Ordered newest first{/if}
         </span>
         <div class="pager-controls">
           <button
@@ -1697,12 +1924,18 @@
   {/if}
 </section>
 
+<SearchGridValueDialog
+  values={valueSelection?.values ?? null}
+  onclose={closeValues}
+/>
+
 <SearchResultDetails
   result={detailsResult}
   active={selectedDetails !== null}
   loading={detailsLoading}
   error={detailsError}
   families={data.artefactFamilies}
+  basePath={searchBasePath}
   onclose={closeDetails}
   onretry={() => {
     if (selectedDetails)
@@ -1711,8 +1944,16 @@
 />
 
 <style>
+  .search-loading-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
   .results-page {
-    --search-filter-drawer-width: min(34rem, 44vw);
     display: flex;
     flex-direction: column;
     min-width: 0;
@@ -1728,56 +1969,68 @@
     margin: 0 0 0.75rem;
   }
 
-  .filter-toolbar {
+  .filter-toolbar,
+  .filter-actions {
     display: flex;
     flex: 0 0 auto;
+    flex-wrap: wrap;
     gap: 0.5rem;
+  }
+
+  .filter-toolbar {
     margin-bottom: 0.5rem;
   }
 
-  .filters-toggle {
-    color: var(--lp-color-text-default, #222);
-  }
-
-  :global(.search-filter-panel) {
-    --dimension-width-modal: var(--search-filter-drawer-width);
-    width: min(100vw, var(--dimension-width-modal));
-    max-width: min(34rem, 100vw);
-    height: 100vh;
-    height: 100dvh;
+  .search-filter-panel {
+    --filter-panel-top: 0px;
+    position: fixed;
+    inset: var(--filter-panel-top) 0 auto auto;
+    z-index: 20;
+    box-sizing: border-box;
+    width: min(33.5rem, 100vw);
+    height: calc(100dvh - var(--filter-panel-top));
+    max-width: none;
     max-height: none;
-    border: 0;
-    background: var(--lp-color-background-default, #fff);
-  }
-
-  :global(.search-filter-panel .ds.dialog-content) {
-    height: 100%;
-    min-height: 0;
-    gap: 0;
+    margin: 0;
     padding: 0;
+    border: 0;
+    color: var(--lp-color-text-default, #222);
+    background: var(--lp-color-background-default, #fff);
+    box-shadow: -0.25rem 0 1rem #0002;
   }
 
-  .filter-form {
+  .search-filter-panel[open] {
     display: flex;
-    flex: 1 1 auto;
     flex-direction: column;
-    min-height: 0;
   }
 
-  :global(.search-filter-panel .ds.dialog-content-header) {
+  @media (width > 68rem) {
+    /* Wrap chips before the drawer so the next chip remains clickable. */
+    .filters-open :global(.applied-filters) {
+      max-width: calc(100% - 33.5rem);
+    }
+  }
+
+  .filter-panel-header {
+    display: flex;
     flex: 0 0 auto;
     align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
     padding: 1rem 1.25rem;
     border-bottom: 1px solid var(--lp-color-border-default, #ccc);
   }
 
-  :global(.search-filter-panel .ds.dialog-content-header h2) {
+  .filter-panel-header h2 {
     margin: 0;
-    font-size: 1.25rem;
-    font-weight: 500;
+    font-size: 1.75rem;
+    font-weight: 400;
   }
 
   .filter-panel-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
@@ -1785,36 +2038,41 @@
     padding: 0.75rem 1.25rem 1rem;
   }
 
-  .filter-guidance,
-  .section-note {
-    margin: 0.25rem 0 0.75rem;
+  .filter-hint {
+    margin: 0;
     color: var(--lp-color-text-muted, #666);
     font-size: 0.8125rem;
     line-height: 1.4;
   }
 
-  .filter-guidance code {
-    color: var(--lp-color-text-default, #222);
-    font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  }
-
-  .filter-section {
+  .filter-panel-body > .filter-control,
+  .created-section {
     min-width: 0;
-    margin: 0 0 1rem;
-    padding: 0 0 0.875rem;
+    padding: 0 0 0.75rem;
     border-bottom: 1px solid var(--lp-color-border-default, #ccc);
   }
 
-  .filter-section h3 {
-    margin: 0 0 0.5rem;
-    font-size: 1rem;
+  .filter-heading {
+    margin: 0;
+    padding: 0;
+    font-size: 0.95rem;
     font-weight: 500;
+    line-height: 1.4;
   }
 
-  .filter-grid {
+  legend.filter-heading {
+    margin-bottom: 0.25rem;
+  }
+
+  .date-bounds {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.75rem;
+    gap: 0.5rem;
+    margin-top: 0.25rem;
+  }
+
+  .clear-date {
+    align-self: flex-start;
+    font: inherit;
   }
 
   .filter-control {
@@ -1825,9 +2083,7 @@
     font-size: 0.875rem;
   }
 
-  .filter-control input:not([type="checkbox"]):not([type="radio"]),
-  .filter-control textarea,
-  .filter-control select {
+  .filter-control input:not([type="checkbox"]):not([type="radio"]) {
     box-sizing: border-box;
     width: 100%;
     min-height: 2rem;
@@ -1839,7 +2095,8 @@
     font: inherit;
   }
 
-  .filter-control textarea {
+  .filter-control > :global(.textarea) {
+    width: 100%;
     resize: vertical;
   }
 
@@ -1847,13 +2104,7 @@
     box-sizing: border-box;
     min-width: 0;
     margin: 0;
-    padding: 0.625rem;
-    border: 1px solid var(--lp-color-border-default, #ccc);
-    border-radius: 0.25rem;
-  }
-
-  .wide-control {
-    grid-column: 1 / -1;
+    border: 0;
   }
 
   .choice-list label,
@@ -1864,11 +2115,12 @@
     margin: 0.3rem 0;
   }
 
-  .choice-list input[type="checkbox"],
-  .choice-list input[type="radio"] {
-    width: auto;
-    min-height: auto;
-    accent-color: var(--lp-color-brand-default, #06c);
+  .choice-list:has(:global(input[type="checkbox"])) {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 0.75rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--lp-color-border-default, #ccc);
   }
 
   .inline-entry {
@@ -1877,26 +2129,13 @@
     gap: 0.4rem;
   }
 
-  .inline-entry input {
+  .inline-entry :global(.text-input) {
     flex: 1 1 auto;
     min-width: 0;
   }
 
-  .metadata-control .control-label {
-    font-weight: 500;
-  }
-
-  :global(.search-filter-panel .ds.dialog-content-footer) {
-    flex: 0 0 auto;
-    padding: 0.75rem 1.25rem;
-    border-top: 1px solid var(--lp-color-border-default, #ccc);
-    background: var(--lp-color-background-default, #fff);
-  }
-
-  .search-button {
-    border-color: var(--lp-color-brand-default, #06c);
-    background: var(--lp-color-brand-default, #06c);
-    color: var(--lp-color-text-inverted, #fff);
+  .other-stage-entry {
+    flex-basis: 100%;
   }
 
   [data-search-filter-key] {
@@ -1928,9 +2167,7 @@
   }
 
   .filter-control input:focus-visible,
-  .filter-control textarea:focus-visible,
-  .filter-control select:focus-visible,
-  .filter-form button:focus-visible {
+  .filter-control button:focus-visible {
     outline: 2px solid var(--lp-color-brand-default, #06c);
     outline-offset: 1px;
   }
@@ -1941,16 +2178,13 @@
     font-size: 0.8125rem;
   }
 
-  .results-page.filters-open .grid-region,
-  .results-page.filters-open .pager {
-    margin-right: var(--search-filter-drawer-width);
-  }
-
   .filter-draft-errors {
     margin: 0 0 1rem;
   }
 
   .grid-region {
+    /* Keep sticky grid cells and scrollbars below the non-modal filter panel. */
+    isolation: isolate;
     display: flex;
     flex: 1 1 0;
     flex-direction: column;
@@ -2100,28 +2334,25 @@
     .pager-controls {
       gap: 0.25rem;
     }
+  }
 
-    .results-page {
-      --search-filter-drawer-width: 100vw;
+  /* Below this width the docked panel can overlap the page-level actions. */
+  @media (max-width: 68rem) {
+    .filters-open .filter-toolbar {
+      position: fixed;
+      inset: 0 0 auto;
+      z-index: 21;
+      box-sizing: border-box;
+      min-height: 3rem;
+      align-items: center;
+      padding: 0.25rem 0.5rem;
+      background: var(--lp-color-background-default, #fff);
+      border-bottom: 1px solid var(--lp-color-border-default, #ccc);
     }
 
-    .results-page.filters-open .grid-region,
-    .results-page.filters-open .pager {
-      margin-right: 0;
-    }
-
-    :global(.search-filter-panel) {
-      --dimension-width-modal: 100vw;
-      width: 100vw;
-      max-width: 100vw;
-    }
-
-    .filter-grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .wide-control {
-      grid-column: auto;
+    .search-filter-panel {
+      --filter-panel-top: 3rem;
+      width: 100%;
     }
   }
 </style>

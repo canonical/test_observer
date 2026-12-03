@@ -264,24 +264,16 @@ export function createUserResizeViewHost(host: {
 export const AUTOSAVE_SLOT = "__autosave";
 
 /**
- * Per-family storage for SvGrid's named-views manager. Holds the full layout —
- * column widths, order and visibility included — none of which belongs in a
- * shared link, hence a separate channel from the `view` parameter above.
- *
- * The versioned envelope distinguishes new sparse user-resize snapshots from
- * the old array format, whose `columnWidths` maps contained effective widths
- * for every column. Those legacy maps are discarded once during migration so
- * the grid can fit untouched columns to its current container again.
- *
- * sessionStorage rather than localStorage: a view is what you are working on
- * now, not a saved preference, so it should not still be filtering the
- * dashboard when the browser is reopened days later.
+ * Per-family tab working state. Width and visibility preferences have their
+ * own localStorage key and must not be read from or written to this snapshot.
  */
 const FAMILY_VIEW_STORAGE_VERSION = 2;
 
 interface StoredViews {
   version: typeof FAMILY_VIEW_STORAGE_VERSION;
-  views: SavedView[];
+  views: (Omit<SavedView, "state"> & {
+    state: ReturnType<typeof familyWorkingState<Partial<SvGridViewState>>>;
+  })[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -299,13 +291,15 @@ function readSavedViews(value: unknown): SavedView[] {
   );
 }
 
-function stripLegacyWidths(view: SavedView): SavedView {
-  const state = { ...view.state };
-  delete state.columnWidths;
-  return { ...view, state };
+export function familyWorkingState<T extends Partial<SvGridViewState>>({
+  columnWidths: _widths,
+  hiddenColumns: _hidden,
+  ...state
+}: T): Omit<T, "columnWidths" | "hiddenColumns"> {
+  return state;
 }
 
-function encodeStoredViews(views: SavedView[]): StoredViews {
+function encodeStoredViews(views: StoredViews["views"]): StoredViews {
   return { version: FAMILY_VIEW_STORAGE_VERSION, views };
 }
 
@@ -332,84 +326,35 @@ export function familyViewStorage(family: string): ViewStorage {
         return [];
       }
 
-      if (
-        isRecord(parsed) &&
-        parsed.version === FAMILY_VIEW_STORAGE_VERSION &&
-        Array.isArray(parsed.views)
-      ) {
-        return readSavedViews(parsed.views);
-      }
-
-      // Before version 2 the manager wrote a bare array, and getState() put
-      // every effective fitColumns width into that array. Remove those widths
-      // rather than restoring them as fixed overrides; other view state remains.
-      if (Array.isArray(parsed)) {
-        const migrated = readSavedViews(parsed).map(stripLegacyWidths);
-        try {
-          sessionStorage.setItem(
-            key,
-            JSON.stringify(encodeStoredViews(migrated)),
-          );
-        } catch {
-          // The migrated snapshot is still safe to use for this mount.
-        }
-        return migrated;
-      }
-      return [];
+      const entries =
+        isRecord(parsed) && parsed.version === FAMILY_VIEW_STORAGE_VERSION
+          ? parsed.views
+          : parsed;
+      return readSavedViews(entries).map((view) => ({
+        ...view,
+        state: {
+          ...familyWorkingState(view.state),
+          columnWidths: {},
+          hiddenColumns: [],
+        },
+      }));
     },
     write(views) {
       try {
-        sessionStorage.setItem(key, JSON.stringify(encodeStoredViews(views)));
+        sessionStorage.setItem(
+          key,
+          JSON.stringify(
+            encodeStoredViews(
+              views.map((view) => ({
+                ...view,
+                state: familyWorkingState(view.state),
+              })),
+            ),
+          ),
+        );
       } catch {
         // Without storage the view simply does not outlive the page; the URL
         // still carries the shareable part of it.
-      }
-    },
-  };
-}
-
-/**
- * Per-session storage for the Search grid's autosaved layout. Its separate
- * namespace keeps Search widths independent from each family dashboard.
- */
-function sparseWidths(value: unknown): Record<string, number> {
-  if (!isRecord(value)) return {};
-  const widths: Record<string, number> = {};
-  for (const [columnId, width] of Object.entries(value)) {
-    if (typeof width === "number" && Number.isFinite(width)) {
-      widths[columnId] = width;
-    }
-  }
-  return widths;
-}
-
-function searchSavedViews(views: SavedView[]): SavedView[] {
-  return views.map((view) => ({
-    ...view,
-    // Search only persists widths; filters, visibility, ordering and other
-    // grid state remain transient and are never restored from this store.
-    state: { columnWidths: sparseWidths(view.state.columnWidths) },
-  }));
-}
-
-export function searchGridViewStorage(): ViewStorage {
-  const key = "test-observer-search-grid-view";
-  return {
-    read() {
-      try {
-        const raw = sessionStorage.getItem(key);
-        if (raw === null) return [];
-        return searchSavedViews(readSavedViews(JSON.parse(raw)));
-      } catch {
-        // Storage can be blocked outright by browser privacy settings.
-        return [];
-      }
-    },
-    write(views) {
-      try {
-        sessionStorage.setItem(key, JSON.stringify(searchSavedViews(views)));
-      } catch {
-        // The layout simply does not outlive the page when storage is blocked.
       }
     },
   };

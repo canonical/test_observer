@@ -40,11 +40,12 @@ from test_observer.data_access.models import (
     TestExecutionMetadata,
     TestPlan,
     TestResult,
+    User,
 )
 from test_observer.data_access.models_enums import TestExecutionStatus, TestResultStatus
 from test_observer.data_access.setup import get_db
 
-from .filter_test_results import filter_test_results
+from .filter_test_results import filter_test_results, newer_execution_exists, rerun_request_exists
 from .search_page_models import (
     SearchPageArtefact,
     SearchPageArtefactBuild,
@@ -56,6 +57,9 @@ from .search_page_models import (
     SearchPageDetailsTestExecution,
     SearchPageDetailsTestResult,
     SearchPageEnvironment,
+    SearchPageExecutionMetadata,
+    SearchPageIssueSummary,
+    SearchPageReviewer,
     SearchPageTestExecution,
     SearchPageTestResult,
     TestResultSearchPage,
@@ -68,6 +72,21 @@ router = APIRouter(tags=["test-results"])
 
 @router.get(
     "/search-page",
+    summary="List SvelteKit Search-page test results",
+    description=(
+        "This is a Search-page-specific endpoint for the Test Observer SvelteKit Search page. It returns "
+        "the bounded row projection and exact count required by that page's grid; it is "
+        "not a general-purpose test-result search API. Other consumers should use "
+        "`GET /v1/test-results`, the established general test-result search endpoint.\n\n"
+        "Repeated list values are exact-match ORs; distinct filters are ANDed. An explicit "
+        "empty `artefact_stages=` matches an empty stage. Issue and reviewer filters accept "
+        "positive IDs or a sole `any`/`none` sentinel. Execution metadata uses repeated "
+        "Base64 UTF-8 `category:value` pairs, ORed within each category and ANDed across "
+        "categories. Optional booleans use canonical lowercase `true`/`false`. `count` is "
+        "exact and independent of the requested page. It is null when `include_count` is "
+        "false. Unsupported query keys and invalid date ranges are rejected instead of "
+        "being silently ignored."
+    ),
     response_model=TestResultSearchPage,
     dependencies=[Security(permission_checker, scopes=[Permission.view_test])],
 )
@@ -131,7 +150,7 @@ def get_test_results_search_page(
     until_date: Annotated[datetime | None, Query(description="Inclusive UTC upper bound on result created_at")] = None,
     db: Session = Depends(get_db),
 ) -> TestResultSearchPage:
-    """Return a bounded, server-filtered page of compact results, newest first.
+    """Return a bounded, server-filtered page for the SvelteKit Search UI only.
 
     Repeated list values are exact-match ORs; distinct filters are ANDed. An explicit empty
     ``artefact_stages=`` matches an empty stage. Issue and reviewer filters accept positive IDs
@@ -140,6 +159,9 @@ def get_test_results_search_page(
     booleans use canonical lowercase ``true``/``false``. ``count`` is exact and independent of
     the requested page. It is null when ``include_count`` is false. Unsupported query keys and
     invalid date ranges are rejected instead of being silently ignored.
+
+    This row projection is not a general-purpose test-result search API. Other consumers
+    should use GET /v1/test-results.
     """
     supported_keys = {
         "limit",
@@ -310,9 +332,23 @@ def get_test_results_search_page(
     if include_count:
         count = db.execute(count_query).scalar_one()
 
+    rerun_flag = (
+        select(rerun_request_exists())
+        .select_from(TestExecution)
+        .where(TestExecution.id == TestResult.test_execution_id)
+        .correlate(TestResult)
+        .scalar_subquery()
+    )
+    latest_flag = (
+        select(~newer_execution_exists())
+        .select_from(TestExecution)
+        .where(TestExecution.id == TestResult.test_execution_id)
+        .correlate(TestResult)
+        .scalar_subquery()
+    )
     stmt = (
         filter_test_results(
-            select(TestResult),
+            select(TestResult, rerun_flag, latest_flag),
             filters.model_copy(update={"offset": offset, "limit": limit}),
         )
         .options(
@@ -328,11 +364,13 @@ def get_test_results_search_page(
                 TestCase.id,
                 TestCase.name,
                 TestCase.category,
+                TestCase.template_id,
                 raiseload=True,
             ),
             joinedload(TestResult.test_execution)
             .load_only(
                 TestExecution.id,
+                TestExecution.status,
                 TestExecution.artefact_build_id,
                 TestExecution.environment_id,
                 TestExecution.test_plan_id,
@@ -362,13 +400,47 @@ def get_test_results_search_page(
                 Artefact.version,
                 Artefact.track,
                 Artefact.family,
+                Artefact.stage,
+                Artefact.archived,
+                raiseload=True,
+            ),
+            joinedload(TestResult.test_execution)
+            .selectinload(TestExecution.execution_metadata)
+            .load_only(
+                TestExecutionMetadata.id,
+                TestExecutionMetadata.category,
+                TestExecutionMetadata.value,
+                raiseload=True,
+            ),
+            joinedload(TestResult.test_execution)
+            .joinedload(TestExecution.artefact_build)
+            .joinedload(ArtefactBuild.artefact)
+            .selectinload(Artefact.reviewers)
+            .load_only(
+                User.id,
+                User.name,
+                User.launchpad_handle,
+                raiseload=True,
+            ),
+            selectinload(TestResult.issue_attachments)
+            .load_only(
+                IssueTestResultAttachment.id,
+                IssueTestResultAttachment.test_result_id,
+                IssueTestResultAttachment.issue_id,
+                raiseload=True,
+            )
+            .selectinload(IssueTestResultAttachment.issue)
+            .load_only(
+                Issue.id,
+                Issue.key,
+                Issue.title,
                 raiseload=True,
             ),
             raiseload("*"),
         )
         .order_by(desc(TestResult.created_at), desc(TestResult.id))
     )
-    results = db.execute(stmt).scalars().all()
+    results = db.execute(stmt).all()
 
     return TestResultSearchPage(
         count=count,
@@ -381,14 +453,36 @@ def get_test_results_search_page(
                     created_at=result.created_at,
                     name=result.test_case.name,
                     category=result.test_case.category,
+                    template_id=result.test_case.template_id,
                     status=result.status,
+                    issues=[
+                        SearchPageIssueSummary(
+                            id=attachment.issue.id,
+                            key=attachment.issue.key,
+                            title=attachment.issue.title,
+                        )
+                        for attachment in sorted(
+                            result.issue_attachments,
+                            key=lambda item: (item.issue.key, item.issue.title, item.issue.id),
+                        )
+                    ],
                 ),
                 test_execution=SearchPageTestExecution(
                     id=result.test_execution.id,
+                    status=result.test_execution.status,
                     environment=SearchPageEnvironment(
                         name=result.test_execution.environment.name,
                     ),
                     test_plan=result.test_execution.test_plan.name,
+                    rerun_is_requested=rerun_is_requested,
+                    execution_is_latest=execution_is_latest,
+                    execution_metadata=[
+                        SearchPageExecutionMetadata(category=metadata.category, value=metadata.value)
+                        for metadata in sorted(
+                            result.test_execution.execution_metadata,
+                            key=lambda item: (item.category, item.value),
+                        )
+                    ],
                 ),
                 artefact=SearchPageArtefact(
                     id=result.test_execution.artefact_build.artefact.id,
@@ -396,18 +490,38 @@ def get_test_results_search_page(
                     version=result.test_execution.artefact_build.artefact.version,
                     track=result.test_execution.artefact_build.artefact.track,
                     family=result.test_execution.artefact_build.artefact.family,
+                    stage=result.test_execution.artefact_build.artefact.stage,
+                    archived=result.test_execution.artefact_build.artefact.archived,
+                    reviewers=[
+                        SearchPageReviewer(
+                            id=reviewer.id,
+                            name=reviewer.name,
+                            launchpad_handle=reviewer.launchpad_handle,
+                        )
+                        for reviewer in sorted(
+                            result.test_execution.artefact_build.artefact.reviewers,
+                            key=lambda item: (item.name.casefold(), item.id),
+                        )
+                    ],
                 ),
                 artefact_build=SearchPageArtefactBuild(
                     architecture=result.test_execution.artefact_build.architecture,
                 ),
             )
-            for result in results
+            for result, rerun_is_requested, execution_is_latest in results
         ],
     )
 
 
 @router.get(
     "/search-page/{test_result_id}",
+    summary="Load SvelteKit Search-page result details",
+    description=(
+        "This is a Search-page-specific companion used on demand by the Test "
+        "Observer SvelteKit Search page's Details modal. It is not a general-purpose "
+        "test-result resource or search endpoint. For general test-result searches, use "
+        "`GET /v1/test-results`."
+    ),
     response_model=SearchPageDetailsResponse,
     dependencies=[Security(permission_checker, scopes=[Permission.view_test])],
 )
@@ -415,7 +529,11 @@ def get_search_page_result_details(
     test_result_id: Annotated[int, Path(gt=0)],
     db: Session = Depends(get_db),
 ) -> SearchPageDetailsResponse:
-    """Load the Search Details payload on demand for one result."""
+    """Load Details on demand for the SvelteKit Search page only.
+
+    This is not a general-purpose test-result resource endpoint. General API consumers
+    should use GET /v1/test-results for result searches.
+    """
     execution_loader = selectinload(TestResult.test_execution).load_only(
         TestExecution.id,
         TestExecution.status,

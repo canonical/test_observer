@@ -29,6 +29,7 @@
   import { downloadCsv, toCsv } from '$lib/utils/csv';
   import ColouredCell from './ColouredCell.svelte';
   import { createTrackColumnWidthActions } from './trackColumnWidthActions';
+  import { applyColumnVisibility, gridColumnPreferences } from '$lib/gridColumnPreferences';
   import {
     AUTOSAVE_SLOT,
     EMPTY_VIEW,
@@ -37,6 +38,7 @@
     decodeView,
     encodeView,
     familyViewStorage,
+    familyWorkingState,
     type SharedGridView
   } from '$lib/gridViewUrl';
 
@@ -143,26 +145,15 @@
 
   /** Applies a decoded view, resolving its visibility delta back to a full set. */
   function applySharedState(handle: SvGridApi<never, Artefact>, view: SharedGridView) {
-    const { hiddenColumns = [], shownColumns = [], ...filters } = view;
-    const hidden = [...hiddenByDefault, ...hiddenColumns].filter(
-      (id) => !shownColumns.includes(id)
-    );
-    const state = { ...filters, hiddenColumns: [...new Set(hidden)] };
-    handle.setState(state);
-    restoreShownColumns(handle, state);
-  }
-
-  function restoreShownColumns(handle: SvGridApi<never, Artefact>, state: Partial<SvGridViewState>) {
-    // SvGrid's setState always re-hides declared-hidden columns, even when a
-    // saved state explicitly leaves them visible. Restore those overrides.
-    if (state.hiddenColumns) {
-      for (const id of hiddenByDefault) {
-        if (!state.hiddenColumns.includes(id)) handle.setColumnVisible(id, true);
-      }
+    const { hiddenColumns, shownColumns, ...filters } = view;
+    handle.setState(filters);
+    if (hiddenColumns?.length || shownColumns?.length) {
+      applyColumnVisibility(handle, hiddenByDefault, { hiddenColumns, shownColumns });
     }
   }
 
   let detachAutosave: (() => void) | null = null;
+  let columnTracking: ReturnType<ReturnType<typeof gridColumnPreferences>['track']> | null = null;
   let resizeWidthPersistence: ReturnType<typeof createUserResizeViewHost> | null = null;
   let exportAvailabilityTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -200,24 +191,23 @@
     // the previous grid's autosave would otherwise keep polling a dead grid.
     detachAutosave?.();
     detachAutosave = null;
+    columnTracking?.stop();
 
     // `getState()` includes fitted effective widths, so wrap the API with the
     // widths reported by user resize gestures before giving it to autosave.
     resizeWidthPersistence = createUserResizeViewHost(ready);
     const widthHost = resizeWidthPersistence.host;
     const viewHost = {
-      ...widthHost,
-      setState(state: Partial<SvGridViewState>) {
-        widthHost.setState(state);
-        restoreShownColumns(ready, state);
-      }
+      getState: () => ({ ...ready.getState(), columnWidths: {}, hiddenColumns: [] }),
+      setState: (state: Partial<SvGridViewState>) => ready.setState(familyWorkingState(state))
     };
     const views = createNamedViews(viewHost, { storage: familyViewStorage(familyRouteName(family)) });
-    // Layout first, then the link: a shared view's filters should land on top of
-    // the column widths and ordering this tab was already using.
     views.load(AUTOSAVE_SLOT);
+    const preferences = gridColumnPreferences({ family: familyRouteName(family) });
+    preferences.restore(ready, widthHost, hiddenByDefault);
     const shared = decodeView(new URL(location.href).searchParams.get(VIEW_PARAM));
     if (shared) applySharedState(ready, shared);
+    columnTracking = preferences.track(ready, widthHost, hiddenByDefault);
     filtered = encodeView(sharedState(ready)) !== null;
     updateExportAvailability();
     if (exportAvailabilityTimer) clearInterval(exportAvailabilityTimer);
@@ -232,6 +222,7 @@
     exportAvailable = false;
     if (exportAvailabilityTimer) clearInterval(exportAvailabilityTimer);
     detachAutosave?.();
+    columnTracking?.stop();
     resizeWidthPersistence = null;
   });
 
@@ -264,9 +255,7 @@
   /** Drops every filter and returns to the grid's default ordering. */
   export function clearView() {
     if (!currentApi) return;
-    // Column visibility is restored to the family's defaults rather than
-    // emptied, so clearing filters does not reveal its hidden columns.
-    currentApi.setState({ ...EMPTY_VIEW, hiddenColumns: [...hiddenByDefault] });
+    currentApi.setState(EMPTY_VIEW);
     syncUrl();
   }
 
@@ -313,6 +302,8 @@
     void goto(resolve(familyDetailRoute(family, id)));
   }
 </script>
+
+<svelte:window onpagehide={() => columnTracking?.flush()} />
 
 <!-- Keyed on the family so switching dashboards mounts a fresh grid: SvGrid
      keeps filter state internally, and the route component is reused across

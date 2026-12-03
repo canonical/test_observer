@@ -165,15 +165,21 @@ function makeRow(id, name) {
   return {
     test_result: {
       id,
-      created_at: "2026-01-02T03:04:05Z",
+      created_at: "2026-01-02T03:04:05+02:00",
       name,
       category: `category-${id}`,
       status: "PASSED",
+      template_id: `template-${id}`,
+      issues: [],
     },
     test_execution: {
       id: id + 100,
       environment: { name: `lab-${id}` },
       test_plan: `smoke-${id}`,
+      status: "PASSED",
+      rerun_is_requested: false,
+      execution_is_latest: true,
+      execution_metadata: [],
     },
     artefact: {
       id: id + 200,
@@ -181,6 +187,9 @@ function makeRow(id, name) {
       version: `1.${id}`,
       track: `stable-${id}`,
       family: "snap",
+      stage: "edge",
+      archived: false,
+      reviewers: [],
     },
     artefact_build: { architecture: `amd64-${id}` },
   };
@@ -253,6 +262,41 @@ function clickButton(target, selector) {
   const button = target.querySelector(selector);
   assert.ok(button);
   /** @type {HTMLButtonElement} */ (/** @type {unknown} */ (button)).click();
+}
+
+/** @param {ReturnType<typeof mountInDocument>["target"]} target @param {string} field @param {string} value */
+async function addExactLookupValue(target, field, value) {
+  const input = /** @type {HTMLInputElement} */ (
+    /** @type {unknown} */ (target.querySelector(`[name="${field}"]`))
+  );
+  assert.ok(input);
+  input.value = value;
+  dispatchBrowserEvent(input, "input");
+  await settlePromises();
+  const picker = target.querySelector(`[data-suggestion-field="${field}"]`);
+  const add = [...(picker?.querySelectorAll("button") ?? [])].find((button) =>
+    button.textContent.trim().startsWith("Add exact value"),
+  );
+  assert.ok(add);
+  add.click();
+  await settlePromises();
+}
+
+/** @param {ReturnType<typeof mountInDocument>["target"]} target @param {string} value */
+async function addExactArtefact(target, value) {
+  await addExactLookupValue(target, "artefacts", value);
+}
+
+/** @param {ReturnType<typeof mountInDocument>["target"]} target @param {string} field */
+function selectedLookupValues(target, field) {
+  return [
+    ...target.querySelectorAll(`[aria-label="Selected ${field}"] li > span`),
+  ].map((item) => item.textContent);
+}
+
+/** @param {ReturnType<typeof mountInDocument>["target"]} target */
+function selectedArtefacts(target) {
+  return selectedLookupValues(target, "artefacts");
 }
 
 /** @param {{querySelector: (selector: string) => unknown}} target */
@@ -359,10 +403,7 @@ void test("loads the first server page and preserves server row order", async ()
   const region = target.querySelector(".results-page");
   assert.ok(region);
   assert.equal(region.getAttribute("aria-busy"), "false");
-  assert.equal(
-    target.querySelector("h1")?.textContent.trim(),
-    "Search Results (WIP)",
-  );
+  assert.equal(target.querySelector("h1")?.textContent.trim(), "Search");
   const grid = target.querySelector(".sv-grid-root");
   assert.ok(grid, target.innerHTML);
   const gridShell = target.querySelector(".sv-grid-shell");
@@ -372,11 +413,13 @@ void test("loads the first server page and preserves server row order", async ()
   const resultRows = [...target.querySelectorAll("tbody tr.sv-grid-row")];
   assert.equal(resultRows.length, 2);
   assert.match(resultRows[0].textContent, /server-newest/);
+  assert.match(resultRows[0].textContent, /2026-01-02 01:04:05/);
   assert.match(resultRows[1].textContent, /server-next/);
   const headers = [...target.querySelectorAll("thead th")].map((cell) =>
     cell.textContent.trim(),
   );
   assert.deepEqual(headers, [
+    "Actions",
     "Created",
     "Artefact",
     "Test Case",
@@ -387,7 +430,6 @@ void test("loads the first server page and preserves server row order", async ()
     "Version",
     "Environment / Build Architecture",
     "Test Plan",
-    "Actions",
   ]);
   assert.equal(
     target.querySelectorAll(".sv-grid-resize-handle[role=separator]").length,
@@ -403,7 +445,7 @@ void test("loads the first server page and preserves server row order", async ()
   assert.equal(target.querySelector(".pager")?.closest(".grid-wrapper"), null);
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 1–2 of 2 results",
+    "Showing 1–2 of 2 results · Ordered newest first",
   );
   assert.equal(
     target.querySelector('[aria-current="page"]')?.textContent.trim(),
@@ -458,6 +500,146 @@ void test("Run links use configured family routes and the deployment base", asyn
   );
 
   await unmountFromDocument(component, target);
+});
+
+void test("optional value columns open a local dialog and restore focus", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetSearchUrl();
+  const row = makeRow(5, "value-case");
+  row.test_result.issues = [{ id: 7, key: "ISSUE-7", title: "Attachment" }];
+  row.artefact.reviewers = [
+    { id: 8, name: "Reviewer", launchpad_handle: "user" },
+  ];
+  row.test_execution.execution_metadata = [
+    { category: "device", value: "arm64" },
+    { category: "device", value: "amd64" },
+  ];
+  harness.setHandler(() =>
+    Promise.resolve(makePage([row, makeRow(2, "empty-case")])),
+  );
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    clickButton(target, '[aria-label="Created column menu"]');
+    await settlePromises();
+    const choose = [...target.querySelectorAll('button[role="menuitem"]')].find(
+      (item) => item.textContent.trim() === "Choose columns",
+    );
+    assert.ok(choose);
+    /** @type {HTMLElement} */ (/** @type {unknown} */ (choose)).click();
+    await settlePromises();
+    const options = [
+      ...target.querySelectorAll(
+        '.sv-grid-choose-columns-menu [role="option"]',
+      ),
+    ];
+    assert.deepEqual(
+      options.map((item) => item.textContent.trim()),
+      [
+        "Actions",
+        "Created",
+        "Family",
+        "Artefact",
+        "Stage",
+        "Archived",
+        "Test Case",
+        "Category",
+        "Test Execution ID",
+        "Execution Status",
+        "Rerun Requested",
+        "Latest Execution",
+        "Status",
+        "Track",
+        "Version",
+        "Environment / Build Architecture",
+        "Architecture",
+        "Environment",
+        "Test Plan",
+        "Template ID",
+        "Issues",
+        "Reviewers",
+        "Execution Metadata",
+      ],
+    );
+    for (const name of ["Issues", "Reviewers", "Execution Metadata"]) {
+      const option = options.find((item) => item.textContent.trim() === name);
+      assert.ok(option, name);
+      assert.equal(option.getAttribute("aria-selected"), "false");
+      /** @type {HTMLElement} */ (/** @type {unknown} */ (option)).click();
+      await settlePromises();
+    }
+    assert.equal(
+      target.querySelectorAll("[data-search-value-owner]").length,
+      3,
+    );
+    const cases = /** @type {const} */ ([
+      ["issues", /ISSUE-7.*Attachment/s],
+      ["reviewers", /Reviewer.*@user/s],
+      ["executionMetadata", /arm64.*amd64/s],
+    ]);
+    for (const [field, content] of cases) {
+      const selector = `[data-search-value-owner="5:${field}"]`;
+      clickButton(target, selector);
+      await settlePromises();
+      const dialog = target.querySelector(
+        "dialog.search-grid-value-dialog[open]",
+      );
+      assert.ok(dialog);
+      assert.match(dialog.textContent, content);
+      if (field === "issues") {
+        assert.equal(
+          dialog.querySelector('th[scope="row"] a')?.getAttribute("href"),
+          "/custom/base/issues/7",
+        );
+        assert.equal(
+          dialog.querySelector("tbody td")?.textContent.trim(),
+          "Attachment",
+        );
+      }
+      if (field === "reviewers") {
+        assert.equal(
+          dialog.querySelector('th[scope="row"]')?.textContent.trim(),
+          "Reviewer",
+        );
+        assert.equal(
+          dialog.querySelector("tbody td")?.textContent.trim(),
+          "@user",
+        );
+      }
+      if (field === "executionMetadata")
+        assert.equal(dialog.querySelectorAll("tbody tr").length, 2);
+      const close = [...dialog.querySelectorAll("button")].find(
+        (button) => button.textContent.trim() === "Close",
+      );
+      assert.ok(close);
+      close.click();
+      await settlePromises();
+      assert.equal(
+        target.ownerDocument.activeElement,
+        target.querySelector(selector),
+      );
+    }
+    assert.equal(
+      harness.requests.length,
+      1,
+      "value dialogs need no extra API requests",
+    );
+    clickButton(target, '[data-search-value-owner="5:reviewers"]');
+    await settlePromises();
+    harness.resetSearchUrl("http://localhost/test-results?artefacts=other");
+    await settlePromises();
+    assert.equal(
+      target.querySelector("dialog.search-grid-value-dialog[open]"),
+      null,
+    );
+    assert.equal(
+      target.ownerDocument.activeElement,
+      target.querySelector(".results-page"),
+    );
+  } finally {
+    await unmountFromDocument(component, target);
+  }
 });
 
 void test("Run path uses API family names, encoded route names, and both IDs", () => {
@@ -539,6 +721,18 @@ void test("Details fetches on demand and renders complete text without breaking 
   assert.match(dialog.textContent, /template-5/);
   assert.match(dialog.textContent, /Snap Testing/);
   assert.match(dialog.textContent, /Search detail issue/);
+  assert.equal(
+    dialog
+      .querySelector('a[aria-label="View issue ISSUE-700"]')
+      ?.getAttribute("href"),
+    "https://github.com/org/project/issues/700",
+  );
+  assert.equal(
+    dialog
+      .querySelector('a[aria-label="View Run for details-case"]')
+      ?.getAttribute("href"),
+    "/custom/base/family/snap/205?testExecutionId=105&testResultId=5",
+  );
   assert.equal(dialog.querySelector("script"), null);
   assert.equal(dialog.querySelector("pre")?.textContent, log);
   assert.equal(
@@ -676,7 +870,7 @@ void test("requests an applied page URL with only server paging parameters", asy
   assertRequest(harness.requests[0], { pageSize: 25, offset: 50 });
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 51–57 of 57 results",
+    "Showing 51–57 of 57 results · Ordered newest first",
   );
   assert.equal(
     target.querySelector('[aria-current="page"]')?.textContent.trim(),
@@ -744,7 +938,7 @@ void test("page navigation pushes history; size changes reset page one", async (
   assertRequest(harness.requests[1], { pageSize: 25, offset: 25 });
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 26–50 of 56 results",
+    "Showing 26–50 of 56 results · Ordered newest first",
   );
 
   harness.searchHistoryBack();
@@ -784,7 +978,7 @@ void test("page navigation pushes history; size changes reset page one", async (
   );
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 1–56 of 56 results",
+    "Showing 1–56 of 56 results · Ordered newest first",
   );
   const searchUrl = target.querySelector(".results-page");
   assert.ok(searchUrl);
@@ -817,7 +1011,7 @@ void test("out-of-range pages replace the URL with the last valid page and refet
   );
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 51–57 of 57 results",
+    "Showing 51–57 of 57 results · Ordered newest first",
   );
   harness.searchHistoryBack();
   await settlePromises();
@@ -842,7 +1036,10 @@ void test("empty results keep the range and pager available", async () => {
   const { component, target } = mountInDocument();
   await settlePromises();
 
-  assert.match(target.textContent, /No test results found/);
+  assert.match(
+    target.textContent,
+    /No test results match the applied filters\./,
+  );
   assert.equal(target.querySelector(".sv-grid-root"), null);
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
@@ -941,7 +1138,7 @@ void test("loading, failure, and retry show no stale pager and retry the current
   );
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 26–26 of 26 results",
+    "Showing 26–26 of 26 results · Ordered newest first",
   );
 
   await unmountFromDocument(component, target);
@@ -995,15 +1192,23 @@ void test("stale page responses cannot replace the active URL's rows", async () 
   const { component, target } = mountInDocument();
   await settlePromises();
 
+  const grid = target.querySelector(".sv-grid-root");
+  assert.ok(grid);
   clickButton(target, '[aria-label="Next page"]');
   await settlePromises();
   assert.equal(secondRequest, true);
   assert.match(target.textContent, /Loading test results/);
+  assert.ok(target.querySelector(".sv-grid-loading-overlay"));
+  assert.ok(target.querySelector(".sv-grid-skeleton-row"));
+  assert.ok(target.querySelector(".grid-wrapper[inert]"));
+  assert.equal(target.querySelector(".sv-grid-root"), grid);
   assert.equal(target.querySelector(".pager"), null);
   assert.equal(target.querySelector("tbody tr"), null);
 
   harness.searchHistoryBack();
   await settlePromises();
+  assert.equal(target.querySelector(".sv-grid-loading-overlay"), null);
+  assert.equal(target.querySelector(".grid-wrapper[inert]"), null);
   assert.match(
     target.querySelector("tbody tr")?.textContent ?? "",
     /active-page-0/,
@@ -1138,6 +1343,54 @@ void test("filter drawer keeps results visible and requires explicit Search to a
   assert.equal(toggle.getAttribute("aria-haspopup"), "dialog");
   assert.equal(toggle.getAttribute("aria-expanded"), "true");
   assert.equal(dialog.contains(target.ownerDocument.activeElement), true);
+  const created = dialog.querySelector(".created-section");
+  assert.ok(created);
+  assert.equal(
+    created.lastElementChild.textContent.trim(),
+    "All times are in UTC.",
+  );
+  assert.equal(
+    created.querySelector('label[for="filter-until_date"]')?.textContent.trim(),
+    "Until",
+  );
+  assert.match(
+    dialog.querySelector('[data-search-filter-key="families"]')?.textContent ??
+      "",
+    /\bSnaps\b/,
+  );
+  assert.doesNotMatch(
+    dialog.querySelector('[data-search-filter-key="families"]')?.textContent ??
+      "",
+    /Snap Testing/,
+  );
+  assert.equal(dialog.querySelector('button[type="submit"]'), null);
+  assert.deepEqual(
+    [...dialog.querySelectorAll(".filter-panel-body > *")].map(
+      (group) =>
+        group.getAttribute("data-search-filter-key") ??
+        group.querySelector("h3")?.textContent.trim(),
+    ),
+    [
+      "Created",
+      "families",
+      "artefacts",
+      "artefact_stages",
+      "artefact_is_archived",
+      "test_cases",
+      "test_execution_statuses",
+      "rerun_is_requested",
+      "execution_is_latest",
+      "test_result_statuses",
+      "artefact_tracks",
+      "artefact_versions",
+      "environments",
+      "test_plans",
+      "template_ids",
+      "issues",
+      "reviewer_ids",
+      "execution_metadata",
+    ],
+  );
 
   const visibleRows = target.querySelectorAll("tbody tr.sv-grid-row");
   assert.ok(visibleRows.length > 0);
@@ -1195,20 +1448,20 @@ void test("filter drawer keeps results visible and requires explicit Search to a
 
   openFilterDrawer(target);
   await settlePromises();
-  const artefactInput = target.querySelector('[name="artefacts"]');
-  assert.ok(artefactInput);
-  const input = /** @type {HTMLTextAreaElement} */ (
-    /** @type {unknown} */ (artefactInput)
+  assert.equal(
+    target.querySelector('[data-search-filter-key="artefacts"] textarea'),
+    null,
   );
-  input.value = "draft-only";
-  dispatchBrowserEvent(input, "input");
-  await settlePromises();
+  await addExactArtefact(target, "draft-only");
   assert.equal(harness.requests.length, 1, "draft edits do not fetch");
   assert.equal(
     new URL(harness.currentSearchUrl()).searchParams.has("artefacts"),
     false,
   );
-  assert.match(target.textContent, /Changes not applied/);
+  assert.match(
+    target.textContent,
+    /Results for previous query\. Search to apply your changes\./,
+  );
 
   assert.ok(browserWindow);
   dialog.dispatchEvent(
@@ -1225,14 +1478,28 @@ void test("filter drawer keeps results visible and requires explicit Search to a
 
   openFilterDrawer(target);
   await settlePromises();
-  assert.equal(
-    /** @type {HTMLTextAreaElement} */ (
-      /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
-    ).value,
-    "draft-only",
+  assert.deepEqual(
+    selectedArtefacts(target),
+    ["draft-only"],
     "closing preserves the unsubmitted draft",
   );
-  clickButton(target, '.filter-form button[type="submit"]');
+  const statusChoice = /** @type {HTMLInputElement} */ (
+    /** @type {unknown} */ (
+      dialog.querySelector('[name="test_result_statuses"][value="FAILED"]')
+    )
+  );
+  assert.equal(statusChoice.type, "checkbox");
+  statusChoice.checked = true;
+  dispatchBrowserEvent(statusChoice, "change");
+  const createdFrom = /** @type {HTMLInputElement} */ (
+    /** @type {unknown} */ (dialog.querySelector('[name="from_date"]'))
+  );
+  assert.equal(createdFrom.type, "datetime-local");
+  createdFrom.value = "2026-01-02T03:04";
+  dispatchBrowserEvent(createdFrom, "input");
+  await settlePromises();
+  assert.equal(harness.requests.length, 1);
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
   assert.equal(harness.requests.length, 2);
   const appliedUrl = new URL(harness.currentSearchUrl());
@@ -1241,6 +1508,11 @@ void test("filter drawer keeps results visible and requires explicit Search to a
   assert.equal(appliedUrl.searchParams.get("families"), "snap");
   assert.deepEqual(appliedUrl.searchParams.getAll("artefact_stages"), ["edge"]);
   assert.deepEqual(appliedUrl.searchParams.getAll("artefacts"), ["draft-only"]);
+  assert.equal(appliedUrl.searchParams.get("test_result_statuses"), "FAILED");
+  assert.equal(
+    appliedUrl.searchParams.get("from_date"),
+    "2026-01-02T03:04:00Z",
+  );
   assert.equal(toggle.getAttribute("aria-expanded"), "false");
   assert.equal(
     target.ownerDocument.activeElement,
@@ -1431,14 +1703,17 @@ void test("an unfiltered Search page reuses layout families for draft validation
 
   openFilterDrawer(target);
   await settlePromises();
-  const familyInput = target.querySelector('[name="families"]');
+  const familyInput = target.querySelector(
+    '[name="families"][value="future-family"]',
+  );
   assert.ok(familyInput);
-  const textarea = /** @type {HTMLTextAreaElement} */ (
+  const checkbox = /** @type {HTMLInputElement} */ (
     /** @type {unknown} */ (familyInput)
   );
-  textarea.value = "future-family";
-  dispatchBrowserEvent(textarea, "input");
-  clickButton(target, '.filter-form button[type="submit"]');
+  checkbox.checked = true;
+  dispatchBrowserEvent(checkbox, "change");
+  await settlePromises();
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
 
   const searchRequests = harness.requests.filter(({ path }) =>
@@ -1613,16 +1888,6 @@ void test("unknown URL families refresh the family list once before being report
   await unmountFromDocument(component, target);
 });
 
-/** @param {{querySelector: (selector: string) => unknown}} target @param {string} value */
-function typeDraftFamily(target, value) {
-  const textarea = /** @type {HTMLTextAreaElement} */ (
-    target.querySelector('[name="families"]')
-  );
-  assert.ok(textarea);
-  textarea.value = value;
-  dispatchBrowserEvent(textarea, "input");
-}
-
 void test("opening the filter drawer refreshes the family list once per opening", async () => {
   assert.ok(harness);
   harness.resetApi();
@@ -1637,13 +1902,13 @@ void test("opening the filter drawer refreshes the family list once per opening"
   await settlePromises();
   assert.deepEqual(harness.invalidations, ["app:families"]);
 
-  typeDraftFamily(target, "new-family");
+  assert.equal(
+    target.querySelector('[name="families"][value="new-family"]'),
+    null,
+  );
+  clickButton(target, '[name="families"][value="snap"]');
   await settlePromises();
   assert.deepEqual(harness.invalidations, ["app:families"]);
-  const search = /** @type {HTMLButtonElement | null} */ (
-    target.querySelector('.filter-form button[type="submit"]')
-  );
-  assert.equal(search?.disabled, true);
   assert.equal(harness.requests.length, initialRequests);
 
   clickButton(target, '[aria-label="Close filters"]');
@@ -1686,13 +1951,13 @@ void test("refreshing families keeps the results and an unsubmitted page jump", 
   assert.equal(harness.requests.length, 1);
   assert.equal(
     target.querySelector(".range")?.textContent.trim(),
-    "Showing 1–25 of 57 results",
+    "Showing 1–25 of 57 results · Ordered newest first",
   );
   assert.equal(jump.value, "3");
   await unmountFromDocument(component, target);
 });
 
-void test("draft families that cannot be validated offer a family list refresh", async () => {
+void test("unavailable family choices can be refreshed without blocking unfiltered Search", async () => {
   assert.ok(harness);
   harness.resetApi();
   harness.invalidations.length = 0;
@@ -1708,16 +1973,18 @@ void test("draft families that cannot be validated offer a family list refresh",
   harness.invalidations.length = 0;
   assert.equal(target.querySelector(".filter-draft-errors"), null);
 
-  typeDraftFamily(target, "snap");
-  await settlePromises();
-  const errors = target.querySelector(".filter-draft-errors");
-  assert.match(errors?.textContent ?? "", /Could not validate family values/);
-  const search = /** @type {HTMLButtonElement | null} */ (
-    target.querySelector('.filter-form button[type="submit"]')
+  const familyGroup = '[data-search-filter-key="families"]';
+  assert.match(
+    target.querySelector(familyGroup)?.textContent ?? "",
+    /Could not load the available families/,
   );
-  assert.equal(search?.disabled, true);
+  assert.equal(target.querySelector('[name="families"]'), null);
+  const search = /** @type {HTMLButtonElement | null} */ (
+    target.querySelector('.filter-actions button[type="submit"]')
+  );
+  assert.equal(search?.disabled, false);
 
-  clickButton(target, ".filter-draft-errors .retry-button");
+  clickButton(target, `${familyGroup} button`);
   await settlePromises();
   assert.deepEqual(harness.invalidations, ["app:families"]);
   assert.equal(harness.requests.length, initialRequests);
@@ -1747,29 +2014,19 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
 
   openFilterDrawer(target);
   await settlePromises();
-  const artefactInput = target.querySelector('[name="artefacts"]');
-  assert.ok(artefactInput);
-  assert.ok(browserWindow);
-  const input = /** @type {HTMLTextAreaElement} */ (
-    /** @type {unknown} */ (artefactInput)
-  );
-  input.value = "new";
-  input.dispatchEvent(
-    /** @type {Event} */ (
-      /** @type {unknown} */ (
-        new browserWindow.Event("input", { bubbles: true })
-      )
-    ),
-  );
-  await settlePromises();
+  clickButton(target, '[aria-label="Remove selected old"]');
+  await addExactArtefact(target, "new");
   assert.equal(harness.requests.length, 1, "editing drafts must not fetch");
-  assert.match(target.textContent, /Changes not applied/);
+  assert.match(
+    target.textContent,
+    /Results for previous query\. Search to apply your changes\./,
+  );
   assert.equal(
     new URL(harness.currentSearchUrl()).searchParams.get("artefacts"),
     "old",
   );
 
-  clickButton(target, '.filter-form button[type="submit"]');
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
   assert.equal(harness.requests.length, 2);
   let appliedUrl = new URL(harness.currentSearchUrl());
@@ -1782,16 +2039,9 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
 
   clickButton(target, ".clear-all-button");
   await settlePromises();
-  assert.equal(harness.requests.length, 2, "Clear all only changes the draft");
-  assert.equal(
-    new URL(harness.currentSearchUrl()).searchParams.get("artefacts"),
-    "new",
-  );
-  assert.equal(input.value, "");
-  assert.match(target.textContent, /Changes not applied/);
-  clickButton(target, '.filter-form button[type="submit"]');
-  await settlePromises();
-  assert.equal(harness.requests.length, 3);
+  assert.equal(harness.requests.length, 3, "Clear all applies immediately");
+  assert.deepEqual(selectedArtefacts(target), []);
+  assert.doesNotMatch(target.textContent, /Changes not applied/);
   appliedUrl = new URL(harness.currentSearchUrl());
   assert.equal(appliedUrl.searchParams.get("page"), "1");
   assert.equal(appliedUrl.searchParams.get("page_size"), "25");
@@ -1801,12 +2051,7 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
   harness.searchHistoryBack();
   await settlePromises();
   assert.equal(harness.requests.length, 4);
-  assert.equal(
-    /** @type {HTMLTextAreaElement} */ (
-      /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
-    ).value,
-    "new",
-  );
+  assert.deepEqual(selectedArtefacts(target), ["new"]);
   assert.equal(
     new URL(harness.requests[3].path, "http://localhost/").searchParams.get(
       "artefacts",
@@ -1816,12 +2061,7 @@ void test("filter drafts do not fetch until Search; apply, clear, page-size, and
   harness.searchHistoryBack();
   await settlePromises();
   assert.equal(harness.requests.length, 5);
-  assert.equal(
-    /** @type {HTMLTextAreaElement} */ (
-      /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
-    ).value,
-    "old",
-  );
+  assert.deepEqual(selectedArtefacts(target), ["old"]);
   assert.equal(
     new URL(harness.requests[4].path, "http://localhost/").searchParams.get(
       "artefacts",
@@ -1871,15 +2111,17 @@ void test("reordering equivalent list filters does not show unapplied changes", 
   await unmountFromDocument(component, target);
 });
 
-void test("filter drafts preserve exact values with commas, whitespace, and line breaks", async () => {
+void test("the Test Case editor preserves exact values and applies only selected values", async () => {
   assert.ok(harness);
   harness.resetApi();
-  harness.resetSearchUrl();
+  harness.resetSearchUrl(
+    "http://localhost/test-results?page=2&page_size=25&test_cases=line%20one%0Aline%20two",
+  );
   harness.setHandler((path) => {
     const params = new URL(path, "http://localhost/").searchParams;
     const limit = Number(params.get("limit"));
     const offset = Number(params.get("offset"));
-    return Promise.resolve(makePage([], { limit, offset, count: 0 }));
+    return Promise.resolve(makePage([], { limit, offset, count: 80 }));
   });
   const { component, target } = mountInDocument();
   await settlePromises();
@@ -1887,25 +2129,36 @@ void test("filter drafts preserve exact values with commas, whitespace, and line
 
   openFilterDrawer(target);
   await settlePromises();
-  const testCaseInput = target.querySelector('[name="test_cases"]');
-  assert.ok(testCaseInput);
-  assert.ok(browserWindow);
-  const textarea = /** @type {HTMLTextAreaElement} */ (
-    /** @type {unknown} */ (testCaseInput)
+  const editor = '[data-search-filter-key="test_cases"]';
+  assert.equal(target.querySelector(`${editor} textarea`), null);
+  assert.deepEqual(selectedLookupValues(target, "test_cases"), [
+    "line one\nline two",
+  ]);
+  const input = /** @type {HTMLInputElement | null} */ (
+    /** @type {unknown} */ (
+      target.querySelector(`${editor} input[type="search"]`)
+    )
   );
-  textarea.value =
-    "one, two\n leading and trailing \nline one\\nline two\nliteral \\\\n text";
-  textarea.dispatchEvent(
-    /** @type {Event} */ (
-      /** @type {unknown} */ (
-        new browserWindow.Event("input", { bubbles: true })
-      )
-    ),
-  );
+  assert.ok(input);
+  input.value = "not added";
+  dispatchBrowserEvent(input, "input");
+  await settlePromises();
+  assert.doesNotMatch(target.textContent, /Changes not applied/);
+
+  for (const value of [
+    "one, two",
+    " leading and trailing ",
+    "literal \\n text",
+  ])
+    await addExactLookupValue(target, "test_cases", value);
+  assert.equal(target.ownerDocument.activeElement, input);
+  assert.equal(input.value, "");
+  input.value = "still not added";
+  dispatchBrowserEvent(input, "input");
   await settlePromises();
   assert.equal(harness.requests.length, 1, "editing drafts must not fetch");
 
-  clickButton(target, '.filter-form button[type="submit"]');
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
   assert.equal(harness.requests.length, 2);
   const expectedValues = [
@@ -1914,29 +2167,196 @@ void test("filter drafts preserve exact values with commas, whitespace, and line
     "literal \\n text",
     "one, two",
   ];
+  const applied = new URL(harness.currentSearchUrl()).searchParams;
+  assert.deepEqual(applied.getAll("test_cases"), expectedValues);
+  assert.equal(applied.get("page"), "1");
+  assert.equal(applied.get("page_size"), "25");
+  const request = new URL(harness.requests[1].path, "http://localhost/")
+    .searchParams;
+  assert.deepEqual(request.getAll("test_cases"), expectedValues);
+  assert.equal(request.get("offset"), "0");
+  assert.equal(request.get("limit"), "25");
+
+  harness.searchHistoryBack();
+  await settlePromises();
+  assert.deepEqual(selectedLookupValues(target, "test_cases"), [
+    "line one\nline two",
+  ]);
+  harness.searchHistoryForward();
+  await settlePromises();
+  assert.deepEqual(selectedLookupValues(target, "test_cases"), expectedValues);
+
+  openFilterDrawer(target);
+  await settlePromises();
+  const requestCount = harness.requests.length;
+  clickButton(target, `${editor} [aria-label="Remove selected one, two"]`);
+  await settlePromises();
+  assert.equal(target.ownerDocument.activeElement, input);
+  assert.deepEqual(selectedLookupValues(target, "test_cases"), [
+    " leading and trailing ",
+    "line one\nline two",
+    "literal \\n text",
+  ]);
   assert.deepEqual(
     new URL(harness.currentSearchUrl()).searchParams.getAll("test_cases"),
     expectedValues,
   );
-  assert.deepEqual(
-    new URL(harness.requests[1].path, "http://localhost/").searchParams.getAll(
-      "test_cases",
-    ),
-    expectedValues,
-  );
-
-  harness.searchHistoryBack();
+  assert.equal(harness.requests.length, requestCount);
+  input.value = "discard on clear";
+  dispatchBrowserEvent(input, "input");
   await settlePromises();
-  harness.searchHistoryForward();
-  await settlePromises();
-  const restoredInput = target.querySelector('[name="test_cases"]');
-  assert.ok(restoredInput);
-  assert.equal(
-    /** @type {HTMLTextAreaElement} */ (/** @type {unknown} */ (restoredInput))
-      .value,
-    " leading and trailing \nline one\\nline two\nliteral \\\\n text\none, two",
-  );
 
+  clickButton(target, ".clear-all-button");
+  await settlePromises();
+  assert.deepEqual(selectedLookupValues(target, "test_cases"), []);
+  const clearedInput = /** @type {HTMLInputElement | null} */ (
+    /** @type {unknown} */ (
+      target.querySelector(`${editor} input[type="search"]`)
+    )
+  );
+  assert.ok(clearedInput);
+  assert.equal(clearedInput.value, "");
+  const cleared = new URL(harness.currentSearchUrl()).searchParams;
+  assert.equal(cleared.has("test_cases"), false);
+  assert.equal(cleared.get("page_size"), "25");
+
+  await unmountFromDocument(component, target);
+});
+
+for (const [field, endpoint] of [
+  ["environments", "environments"],
+  ["test_plans", "test-plans"],
+]) {
+  void test(`${field} use one lookup and apply only added values`, async () => {
+    assert.ok(harness);
+    harness.resetApi();
+    harness.resetSearchUrl(
+      `http://localhost/test-results?page=2&page_size=25&families=snap&${field}=sample-old`,
+    );
+    harness.setHandler((path) => {
+      if (path.startsWith(`${endpoint}?`)) {
+        return Promise.resolve({ [field]: ["sample-old", "sample-new"] });
+      }
+      const params = new URL(path, "http://localhost/").searchParams;
+      return Promise.resolve(
+        makePage([], {
+          limit: Number(params.get("limit")),
+          offset: Number(params.get("offset")),
+          count: 80,
+        }),
+      );
+    });
+    const { component, target } = mountInDocument();
+    await settlePromises();
+    openFilterDrawer(target);
+    await settlePromises();
+    const editor = `[data-search-filter-key="${field}"]`;
+    assert.equal(target.querySelector(`${editor} textarea`), null);
+    assert.deepEqual(selectedLookupValues(target, field), ["sample-old"]);
+
+    const input = /** @type {HTMLInputElement | null} */ (
+      /** @type {unknown} */ (
+        target.querySelector(`${editor} input[type="search"]`)
+      )
+    );
+    assert.ok(input);
+    input.value = "sample";
+    dispatchBrowserEvent(input, "input");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settlePromises();
+    const lookup = harness.requests.find(({ path }) =>
+      path.startsWith(`${endpoint}?`),
+    );
+    assert.ok(lookup);
+    const lookupParams = new URL(lookup.path, "http://localhost/").searchParams;
+    assert.deepEqual(lookupParams.getAll("families"), ["snap"]);
+    const options = target.querySelectorAll(
+      `${editor} ul[aria-label$="suggestions"] button`,
+    );
+    assert.deepEqual(
+      [...options].map((button) => button.textContent.trim()),
+      ["sample-new"],
+    );
+    clickButton(target, `${editor} ul[aria-label$="suggestions"] button`);
+    await addExactLookupValue(target, field, "exact, value");
+    clickButton(target, `${editor} [aria-label="Remove selected sample-old"]`);
+    await settlePromises();
+    assert.equal(target.ownerDocument.activeElement, input);
+    assert.deepEqual(selectedLookupValues(target, field), [
+      "sample-new",
+      "exact, value",
+    ]);
+
+    input.value = "discard this text";
+    dispatchBrowserEvent(input, "input");
+    await settlePromises();
+    const clearInput = [...target.querySelectorAll(`${editor} button`)].find(
+      (button) => button.textContent.trim() === "Clear input",
+    );
+    assert.ok(clearInput);
+    /** @type {HTMLButtonElement} */ (
+      /** @type {unknown} */ (clearInput)
+    ).click();
+    await settlePromises();
+    assert.equal(input.value, "");
+    assert.equal(target.ownerDocument.activeElement, input);
+    assert.deepEqual(selectedLookupValues(target, field), [
+      "sample-new",
+      "exact, value",
+    ]);
+
+    input.value = "unconfirmed";
+    dispatchBrowserEvent(input, "input");
+    await settlePromises();
+    const searches = () =>
+      harness?.requests.filter(({ path }) =>
+        path.startsWith("test-results/search-page?"),
+      );
+    assert.equal(searches()?.length, 1);
+    clickButton(target, '.filter-actions button[type="submit"]');
+    await settlePromises();
+    assert.equal(searches()?.length, 2);
+    const params = new URL(harness.currentSearchUrl()).searchParams;
+    assert.deepEqual(params.getAll(field), ["exact, value", "sample-new"]);
+    assert.equal(params.get("page"), "1");
+    assert.equal(params.get("page_size"), "25");
+    await unmountFromDocument(component, target);
+  });
+}
+
+void test("list editors preserve literal commas, backslashes and whitespace", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  const params = new URLSearchParams({
+    artefact_versions: "v,1",
+    artefact_tracks: " edge ",
+    template_ids: "a\\,b\nc",
+    page_size: "25",
+  });
+  harness.resetSearchUrl(`http://localhost/test-results?${params}`);
+  harness.setHandler(() => Promise.resolve(makePage([])));
+  const { component, target } = mountInDocument();
+  await settlePromises();
+  openFilterDrawer(target);
+  await settlePromises();
+  const versions = /** @type {HTMLTextAreaElement} */ (
+    /** @type {unknown} */ (
+      target.querySelector('textarea[name="artefact_versions"]')
+    )
+  );
+  assert.ok(versions);
+  assert.equal(versions.value, "v,1");
+  versions.value += "\nv2";
+  dispatchBrowserEvent(versions, "input");
+  await settlePromises();
+  assert.equal(harness.requests.length, 1);
+  clickButton(target, '.filter-actions button[type="submit"]');
+  await settlePromises();
+  const applied = new URL(harness.currentSearchUrl()).searchParams;
+  assert.deepEqual(applied.getAll("artefact_versions"), ["v,1", "v2"]);
+  assert.deepEqual(applied.getAll("artefact_tracks"), [" edge "]);
+  assert.deepEqual(applied.getAll("template_ids"), ["a\\,b\nc"]);
+  assert.ok(target.querySelector('textarea[name="template_ids"]'));
   await unmountFromDocument(component, target);
 });
 
@@ -1944,7 +2364,7 @@ void test("page-size changes preserve applied common filters", async () => {
   assert.ok(harness);
   harness.resetApi();
   harness.resetSearchUrl(
-    "http://localhost/test-results?page=2&page_size=25&families=deb&artefacts=kernel",
+    "http://localhost/test-results?page=2&page_size=25&families=deb&artefacts=kernel&test_cases=one%2C+two&test_cases=three&environments=lab&test_plans=smoke",
   );
   harness.setHandler((path) => {
     const params = new URL(path, "http://localhost/").searchParams;
@@ -1982,10 +2402,17 @@ void test("page-size changes preserve applied common filters", async () => {
   assert.equal(url.searchParams.get("page"), "1");
   assert.equal(url.searchParams.get("page_size"), "100");
   assert.deepEqual(url.searchParams.getAll("families"), ["deb"]);
-  assert.deepEqual(url.searchParams.getAll("artefacts"), ["kernel"]);
   const request = new URL(searchRequests[1].path, "http://localhost/");
   assert.deepEqual(request.searchParams.getAll("families"), ["deb"]);
-  assert.deepEqual(request.searchParams.getAll("artefacts"), ["kernel"]);
+  for (const [field, values] of Object.entries({
+    artefacts: ["kernel"],
+    test_cases: ["one, two", "three"],
+    environments: ["lab"],
+    test_plans: ["smoke"],
+  })) {
+    assert.deepEqual(url.searchParams.getAll(field), values);
+    assert.deepEqual(request.searchParams.getAll(field), values);
+  }
   assert.equal(request.searchParams.get("limit"), "100");
   assert.equal(request.searchParams.get("offset"), "0");
 
@@ -2030,6 +2457,9 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   stageInput.checked = true;
   dispatchBrowserEvent(stageInput, "change");
   await settlePromises();
+  assert.equal(target.querySelector("#filter-stage-entry"), null);
+  clickButton(target, "#filter-other-stage");
+  await settlePromises();
   const stageEntry = target.querySelector("#filter-stage-entry");
   assert.ok(
     stageEntry,
@@ -2040,6 +2470,12 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   dispatchBrowserEvent(stageEntry, "input");
   await settlePromises();
   clickButton(target, '.advanced-control button[type="button"]');
+  await settlePromises();
+  assert.equal(target.querySelector("#filter-stage-entry"), null);
+  assert.equal(
+    target.ownerDocument.activeElement,
+    target.querySelector("#filter-other-stage"),
+  );
 
   const archived = target.querySelector('[name="artefact_is_archived"]');
   assert.ok(archived);
@@ -2080,19 +2516,50 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   templateInput.value = "template-42";
   dispatchBrowserEvent(templateInput, "input");
 
-  const issueAny = target.querySelector('[name="issues-mode"][value="any"]');
-  assert.ok(issueAny);
-  /** @type {HTMLInputElement} */ (/** @type {unknown} */ (issueAny)).click();
+  for (const [field, mode] of [
+    ["issues", "any"],
+    ["reviewer_ids", "ids"],
+  ]) {
+    const select = /** @type {HTMLSelectElement | null} */ (
+      /** @type {unknown} */ (
+        target.querySelector(`select[name="${field}-mode"]`)
+      )
+    );
+    assert.ok(select);
+    assert.equal(select.value, "");
+    assert.equal(
+      target.querySelector(`[data-suggestion-field="${field}"] textarea`),
+      null,
+    );
+    select.value = mode;
+    dispatchBrowserEvent(select, "change");
+  }
+  await settlePromises();
   const reviewerInput = target.querySelector(
-    '[data-suggestion-field="reviewer_ids"] input',
+    '[data-suggestion-field="reviewer_ids"] textarea',
   );
   assert.ok(reviewerInput);
-  /** @type {HTMLInputElement} */ (
+  const reviewerText = /** @type {HTMLTextAreaElement} */ (
     /** @type {unknown} */ (reviewerInput)
-  ).value = "42";
+  );
+  reviewerText.value = "42,43";
   dispatchBrowserEvent(reviewerInput, "input");
   await settlePromises();
+  assert.match(target.textContent, /Enter positive integer IDs, one per line/);
+  assert.ok(
+    target.querySelector(
+      '[data-suggestion-field="reviewer_ids"] button:disabled',
+    ),
+  );
+  reviewerText.value = "42\n43\n42";
+  dispatchBrowserEvent(reviewerInput, "input");
+  await settlePromises();
+  assert.equal(reviewerInput.getAttribute("rows"), "3");
   clickButton(target, '[data-suggestion-field="reviewer_ids"] button');
+  assert.match(
+    target.textContent,
+    /AND across categories · OR within each category/,
+  );
 
   for (const [name, value] of [
     ["metadata-category", "os"],
@@ -2106,7 +2573,7 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   }
   await settlePromises();
   clickButton(target, '.metadata-control button[type="button"]');
-  clickButton(target, '.filter-form button[type="submit"]');
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
 
   const searchRequests = harness.requests.filter(({ path }) =>
@@ -2128,7 +2595,7 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
   assert.equal(url.searchParams.get("execution_is_latest"), "false");
   assert.deepEqual(url.searchParams.getAll("template_ids"), ["template-42"]);
   assert.deepEqual(url.searchParams.getAll("issues"), ["any"]);
-  assert.deepEqual(url.searchParams.getAll("reviewer_ids"), ["42"]);
+  assert.deepEqual(url.searchParams.getAll("reviewer_ids"), ["42", "43"]);
   const metadata = url.searchParams.get("execution_metadata");
   assert.equal(
     metadata,
@@ -2140,10 +2607,275 @@ void test("advanced controls apply canonical filters, empty stage, and page-size
     "custom-stage",
   ]);
   assert.equal(request.searchParams.get("artefact_is_archived"), "false");
-  assert.equal(request.searchParams.get("reviewer_ids"), "42");
+  assert.deepEqual(request.searchParams.getAll("reviewer_ids"), ["42", "43"]);
   assert.equal(target.querySelector('[role="alert"]'), null);
+
+  openFilterDrawer(target);
+  await settlePromises();
+  for (const [field, mode] of [
+    ["issues", "any"],
+    ["reviewer_ids", "ids"],
+  ]) {
+    const select = /** @type {HTMLSelectElement | null} */ (
+      /** @type {unknown} */ (
+        target.querySelector(`select[name="${field}-mode"]`)
+      )
+    );
+    assert.ok(select);
+    assert.equal(select.value, mode);
+    select.value = "";
+    dispatchBrowserEvent(select, "change");
+  }
+  await settlePromises();
+  assert.equal(
+    target.querySelector('[data-suggestion-field="reviewer_ids"] textarea'),
+    null,
+  );
+  assert.equal(
+    new URL(harness.currentSearchUrl()).searchParams.get("reviewer_ids"),
+    "42",
+  );
+  clickButton(target, '.filter-actions button[type="submit"]');
+  await settlePromises();
+  const cleared = new URL(harness.currentSearchUrl()).searchParams;
+  assert.equal(cleared.has("issues"), false);
+  assert.equal(cleared.has("reviewer_ids"), false);
+  assert.equal(cleared.get("execution_metadata"), metadata);
   await unmountFromDocument(component, target);
 });
+
+for (const { label, field, endpoint, payload } of [
+  {
+    label: "Issues",
+    field: "issues",
+    endpoint: "issues",
+    payload: {
+      issues: [
+        { id: 11, title: "First" },
+        { id: 12, title: "Second" },
+      ],
+    },
+  },
+  {
+    label: "Reviewers",
+    field: "reviewer_ids",
+    endpoint: "users",
+    payload: {
+      users: [
+        { id: 11, name: "First" },
+        { id: 12, name: "Second" },
+      ],
+    },
+  },
+]) {
+  void test(`${label} ID suggestions support arrow navigation without blocking exact entry`, async () => {
+    assert.ok(harness);
+    const window = browserWindow;
+    assert.ok(window);
+    harness.resetApi();
+    harness.resetSearchUrl("http://localhost/test-results");
+    harness.setHandler((path) =>
+      Promise.resolve(path.startsWith(`${endpoint}?`) ? payload : makePage([])),
+    );
+    const { component, target } = mountInDocument();
+    await settlePromises();
+    openFilterDrawer(target);
+    await settlePromises();
+
+    const mode = target.querySelector(`select[name="${field}-mode"]`);
+    assert.ok(mode instanceof window.HTMLSelectElement);
+    mode.value = "ids";
+    dispatchBrowserEvent(mode, "change");
+    await settlePromises();
+
+    const picker = target.querySelector(`[data-suggestion-field="${field}"]`);
+    assert.ok(picker);
+    const input = picker.querySelector("textarea");
+    assert.ok(input);
+    /** @param {import("happy-dom").HTMLElement} element @param {string} key */
+    const press = (element, key) =>
+      element.dispatchEvent(
+        new window.KeyboardEvent("keydown", {
+          key,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+
+    input.focus();
+    input.value = "match";
+    dispatchBrowserEvent(input, "input");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settlePromises();
+    const [first, second] = picker.querySelectorAll(
+      'ul[aria-label$="suggestions"] button',
+    );
+    assert.ok(first instanceof window.HTMLButtonElement);
+    assert.ok(second instanceof window.HTMLButtonElement);
+    assert.equal(
+      press(input, "Enter"),
+      true,
+      "textarea Enter keeps its default action",
+    );
+    for (const [from, key, to] of /** @type {const} */ ([
+      [input, "ArrowDown", first],
+      [first, "ArrowDown", second],
+      [second, "ArrowUp", first],
+      [first, "ArrowUp", input],
+      [input, "ArrowDown", first],
+      [first, "ArrowDown", second],
+    ])) {
+      assert.equal(press(from, key), false, `${key} should be handled`);
+      assert.equal(target.ownerDocument.activeElement, to);
+    }
+    assert.equal(
+      press(second, "Enter"),
+      true,
+      "button Enter keeps its default action",
+    );
+    // Happy DOM does not synthesize the native click from a keyboard event.
+    second.click();
+    await settlePromises();
+    assert.equal(target.ownerDocument.activeElement, input);
+    assert.equal(input.value, "");
+
+    input.value = "42\n43";
+    dispatchBrowserEvent(input, "input");
+    await settlePromises();
+    assert.equal(picker.querySelector('ul[aria-label$="suggestions"]'), null);
+    assert.equal(
+      press(input, "ArrowDown"),
+      true,
+      "no options: preserve caret movement",
+    );
+    assert.equal(
+      press(input, "ArrowUp"),
+      true,
+      "no options: preserve caret movement",
+    );
+    assert.equal(target.ownerDocument.activeElement, input);
+    clickButton(picker, 'button[type="button"]');
+    clickButton(target, '.filter-actions button[type="submit"]');
+    await settlePromises();
+    assert.deepEqual(
+      new URL(harness.currentSearchUrl()).searchParams.getAll(field),
+      ["12", "42", "43"],
+    );
+    await unmountFromDocument(component, target);
+  });
+}
+
+for (const { label, field, endpoint, payload } of [
+  {
+    label: "Artefact",
+    field: "artefacts",
+    endpoint: "artefacts/search",
+    payload: { artefacts: ["example-one", "example-two"] },
+  },
+  {
+    label: "Test Case",
+    field: "test_cases",
+    endpoint: "test-cases",
+    payload: {
+      test_cases: [
+        { test_case: "example-one", template_id: "template-1" },
+        { test_case: "example-two", template_id: null },
+      ],
+    },
+  },
+]) {
+  void test(`${label} suggestions use draft families, hide selected values and support keyboard selection`, async () => {
+    assert.ok(harness);
+    assert.ok(browserWindow);
+    harness.resetApi();
+    harness.resetSearchUrl(
+      `http://localhost/test-results?families=snap&${field}=example-one`,
+    );
+    harness.setHandler((path) =>
+      Promise.resolve(path.startsWith(`${endpoint}?`) ? payload : makePage([])),
+    );
+    const { component, target } = mountInDocument();
+    await settlePromises();
+    openFilterDrawer(target);
+    await settlePromises();
+    clickButton(target, 'input[name="families"][value="deb"]');
+    await settlePromises();
+
+    const input = /** @type {HTMLInputElement | null} */ (
+      /** @type {unknown} */ (target.querySelector(`[name="${field}"]`))
+    );
+    assert.ok(input);
+    input.value = "example";
+    dispatchBrowserEvent(input, "input");
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await settlePromises();
+    const lookup = harness.requests.find(({ path }) =>
+      path.startsWith(`${endpoint}?`),
+    );
+    assert.ok(lookup);
+    const query = new URL(lookup.path, "http://localhost/").searchParams;
+    assert.equal(query.get("q"), "example");
+    assert.equal(query.get("limit"), "50");
+    assert.deepEqual(query.getAll("families"), ["deb", "snap"]);
+    assert.deepEqual(
+      new URL(harness.currentSearchUrl()).searchParams.getAll("families"),
+      ["snap"],
+    );
+
+    const suggestions = target.querySelector(
+      `[aria-label="${field.replaceAll("_", " ")} suggestions"]`,
+    );
+    assert.ok(suggestions);
+    const buttons = [...suggestions.querySelectorAll("button")];
+    assert.deepEqual(
+      buttons.map((button) => button.textContent.trim()),
+      ["example-two"],
+    );
+    input.focus();
+    input.dispatchEvent(
+      /** @type {Event} */ (
+        /** @type {unknown} */ (
+          new browserWindow.KeyboardEvent("keydown", {
+            key: "ArrowDown",
+            bubbles: true,
+          })
+        )
+      ),
+    );
+    assert.equal(target.ownerDocument.activeElement, buttons[0]);
+    buttons[0].dispatchEvent(
+      new browserWindow.KeyboardEvent("keydown", {
+        key: "ArrowUp",
+        bubbles: true,
+      }),
+    );
+    assert.equal(target.ownerDocument.activeElement, input);
+    buttons[0].click();
+    await settlePromises();
+    assert.equal(target.ownerDocument.activeElement, input);
+    assert.deepEqual(selectedLookupValues(target, field), [
+      "example-one",
+      "example-two",
+    ]);
+    assert.equal(input.value, "");
+    assert.equal(
+      harness.requests.filter(({ path }) =>
+        path.startsWith("test-results/search-page?"),
+      ).length,
+      1,
+    );
+
+    input.value = "unconfirmed";
+    dispatchBrowserEvent(input, "input");
+    clickButton(target, '.filter-actions button[type="submit"]');
+    await settlePromises();
+    assert.deepEqual(
+      new URL(harness.currentSearchUrl()).searchParams.getAll(field),
+      ["example-one", "example-two"],
+    );
+    await unmountFromDocument(component, target);
+  });
+}
 
 void test("failed suggestions do not prevent exact filter editing and applying", async () => {
   assert.ok(harness);
@@ -2174,19 +2906,13 @@ void test("failed suggestions do not prevent exact filter editing and applying",
   await settlePromises();
   assert.match(target.textContent, /Suggestions unavailable/);
 
-  const exact = target.querySelector('[name="artefacts"]');
-  assert.ok(exact);
-  const textarea = /** @type {HTMLTextAreaElement} */ (
-    /** @type {unknown} */ (exact)
-  );
-  textarea.value = "exact artefact name";
-  dispatchBrowserEvent(textarea, "input");
-  clickButton(target, '.filter-form button[type="submit"]');
+  await addExactArtefact(target, "exact, artefact name");
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
 
   assert.deepEqual(
     new URL(harness.currentSearchUrl()).searchParams.getAll("artefacts"),
-    ["exact artefact name"],
+    ["exact, artefact name"],
   );
   const searchRequest = harness.requests
     .filter(({ path }) => path.startsWith("test-results/search-page?"))
@@ -2196,7 +2922,7 @@ void test("failed suggestions do not prevent exact filter editing and applying",
     new URL(searchRequest.path, "http://localhost/").searchParams.getAll(
       "artefacts",
     ),
-    ["exact artefact name"],
+    ["exact, artefact name"],
   );
   await unmountFromDocument(component, target);
 });
@@ -2222,15 +2948,8 @@ void test("editing another field preserves malformed advanced URL conditions unt
     target.querySelector("dialog [role=alert]")?.textContent ?? "",
     /any\/none must be the sole value/,
   );
-  const otherFilter = target.querySelector('[name="test_plans"]');
-  assert.ok(otherFilter);
-  assert.ok(browserWindow);
-  const field = /** @type {HTMLTextAreaElement} */ (
-    /** @type {unknown} */ (otherFilter)
-  );
-  field.value = "new plan";
-  dispatchBrowserEvent(field, "input");
-  clickButton(target, '.filter-form button[type="submit"]');
+  await addExactLookupValue(target, "test_plans", "new plan");
+  clickButton(target, '.filter-actions button[type="submit"]');
   await settlePromises();
   assert.equal(
     searchRequests().length,
@@ -2240,8 +2959,6 @@ void test("editing another field preserves malformed advanced URL conditions unt
   assert.match(harness.currentSearchUrl(), /issues=any&issues=1/);
 
   clickButton(target, ".clear-all-button");
-  await settlePromises();
-  clickButton(target, '.filter-form button[type="submit"]');
   await settlePromises();
   assert.equal(
     searchRequests().length,
@@ -2298,29 +3015,27 @@ void test("applied filter chips reflect valid URL state across filter types", as
     ...target.querySelectorAll(".applied-filters button[aria-label]"),
   ];
   const names = chips.map((chip) => chip.getAttribute("aria-label"));
-  for (const name of [
+  assert.deepEqual(names, [
     "Open Created — From filter: 2026-01-01T00:00:00Z",
     "Open Created — Until filter: 2026-01-31T23:59:59Z",
     'Open Family filter: ["snap","deb"]',
-    'Open Result status filter: ["PASSED"]',
     'Open Artefact filter: ["artifact-a"]',
-    'Open Version filter: ["1.2.3"]',
-    'Open Track filter: ["stable"]',
-    'Open Environment filter: ["lab-a"]',
-    'Open Test case filter: ["smoke-case"]',
-    'Open Test plan filter: ["nightly-plan"]',
     'Open Stage filter: ["","edge","(none)","explicitly empty stage"]',
-    'Open Execution status filter: ["IN_PROGRESS"]',
+    "Open Archived filter: No",
+    'Open Test Case filter: ["smoke-case"]',
+    'Open Execution Status filter: ["IN_PROGRESS"]',
+    "Open Rerun Requested filter: No",
+    "Open Latest Execution filter: Older only",
+    'Open Result status filter: ["PASSED"]',
+    'Open Track filter: ["stable"]',
+    'Open Version filter: ["1.2.3"]',
+    'Open Environment filter: ["lab-a"]',
+    'Open Test Plan filter: ["nightly-plan"]',
     'Open Template ID filter: ["template-a"]',
-    "Open Artefact archived filter: No",
-    "Open Rerun requested filter: No",
-    "Open Execution version filter: Older only",
     "Open Issues filter: Issue #11, Issue #12",
     "Open Reviewers filter: Has no reviewer",
     'Open Execution metadata filter: [["device: type","arm64, revision 1"],["meta; category","value; with comma, colon:"]]',
-  ]) {
-    assert.ok(names.includes(name), `missing chip ${name}`);
-  }
+  ]);
   assert.equal(chips.length, 19);
   const familyChip = chips.find(
     (chip) =>
@@ -2457,13 +3172,7 @@ void test("filter chips open and focus their editor, preserve drafts, and scroll
   assert.ok(untilGroup.classList.contains("filter-group-highlighted"));
   assert.deepEqual(scrollCalls.at(-1), { top: 280, behavior: "auto" });
 
-  const artefactDraft = /** @type {HTMLTextAreaElement | null} */ (
-    target.querySelector('[name="artefacts"]')
-  );
-  assert.ok(artefactDraft);
-  artefactDraft.value = "draft-only";
-  dispatchBrowserEvent(artefactDraft, "input");
-  await settlePromises();
+  await addExactArtefact(target, "draft-only");
   assert.equal(harness.currentSearchUrl(), originalUrl);
   assert.equal(
     harness.requests.length,
@@ -2513,12 +3222,7 @@ void test("filter chips open and focus their editor, preserve drafts, and scroll
     "opening the metadata editor does not trigger a suggestion or result request",
   );
   assert.equal(harness.currentSearchUrl(), originalUrl);
-  assert.equal(
-    /** @type {HTMLTextAreaElement} */ (
-      /** @type {unknown} */ (target.querySelector('[name="artefacts"]'))
-    ).value,
-    "draft-only",
-  );
+  assert.deepEqual(selectedArtefacts(target), ["applied", "draft-only"]);
   assert.deepEqual(scrollCalls.at(-1), { top: 280, behavior: "auto" });
 
   clickButton(target, '[aria-label="Close filters"]');

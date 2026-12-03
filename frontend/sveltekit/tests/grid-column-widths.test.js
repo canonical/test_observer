@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { after, before, test } from "node:test";
 import { createServer } from "vite";
 import { Window } from "happy-dom";
@@ -13,16 +12,10 @@ let vite;
 let createUserResizeViewHost;
 /** @type {typeof import("../src/lib/gridViewUrl").familyViewStorage | undefined} */
 let familyViewStorage;
-/** @type {typeof import("../src/lib/gridViewUrl").searchGridViewStorage | undefined} */
-let searchGridViewStorage;
+/** @type {typeof import("../src/lib/gridColumnPreferences").gridColumnPreferences | undefined} */
+let gridColumnPreferences;
 /** @type {typeof import("../src/lib/gridViewUrl").encodeView | undefined} */
 let encodeView;
-/** @type {typeof import("../src/lib/gridViewUrl").AUTOSAVE_SLOT | undefined} */
-let autosaveSlot;
-/** @type {typeof import("@svgrid/grid").createNamedViews | undefined} */
-let createNamedViews;
-/** @type {typeof import("@svgrid/grid").attachAutoSavedView | undefined} */
-let attachAutoSavedView;
 /** @type {typeof import("../src/lib/components/dashboard/trackColumnWidthActions").createTrackColumnWidthActions | undefined} */
 let createTrackColumnWidthActions;
 
@@ -33,17 +26,11 @@ before(async () => {
     logLevel: "silent",
     server: { middlewareMode: true },
   });
-  ({
-    createUserResizeViewHost,
-    familyViewStorage,
-    searchGridViewStorage,
-    encodeView,
-  } = await vite.ssrLoadModule("/src/lib/gridViewUrl.ts"));
-  ({ AUTOSAVE_SLOT: autosaveSlot } = await vite.ssrLoadModule(
-    "/src/lib/gridViewUrl.ts",
+  ({ createUserResizeViewHost, familyViewStorage, encodeView } =
+    await vite.ssrLoadModule("/src/lib/gridViewUrl.ts"));
+  ({ gridColumnPreferences } = await vite.ssrLoadModule(
+    "/src/lib/gridColumnPreferences.ts",
   ));
-  ({ createNamedViews, attachAutoSavedView } =
-    await vite.ssrLoadModule("@svgrid/grid"));
   ({ createTrackColumnWidthActions } = await vite.ssrLoadModule(
     "/src/lib/components/dashboard/trackColumnWidthActions.ts",
   ));
@@ -53,376 +40,231 @@ after(async () => {
   await vite?.close();
 });
 
-void test("fitColumns autosave stores only user overrides and migrates legacy widths", async () => {
-  if (
-    !createUserResizeViewHost ||
-    !familyViewStorage ||
-    !autosaveSlot ||
-    !createNamedViews ||
-    !attachAutoSavedView
-  ) {
-    throw new Error("Grid view helpers were not loaded");
-  }
-
-  const originalSessionStorage = Object.getOwnPropertyDescriptor(
-    globalThis,
-    "sessionStorage",
-  );
-  const sessionStorage = new MemorySessionStorage();
-  Object.defineProperty(globalThis, "sessionStorage", {
-    configurable: true,
-    value: sessionStorage,
+void test("durable preferences restore only explicit widths and visibility overrides", (t) => {
+  assert.ok(gridColumnPreferences);
+  assert.ok(createUserResizeViewHost);
+  const local = new MemorySessionStorage();
+  setStorageForTest(t, "localStorage", local);
+  const key = "test-observer:column-preferences:v1:search";
+  const defaults = ["updated"];
+  const grid = createFittingGrid(900);
+  const host = createUserResizeViewHost(grid.api);
+  const prefs = gridColumnPreferences("search");
+  prefs.restore(grid.api, host.host, defaults);
+  const tracker = prefs.track(grid.api, host.host, defaults);
+  t.after(() => {
+    tracker.stop();
+  });
+  tracker.flush();
+  assert.equal(local.getItem(key), null);
+  grid.resizeUserColumn("name", 240);
+  host.recordResize("name", 240);
+  grid.api.setColumnVisible("updated", true);
+  grid.api.setColumnVisible("status", false);
+  tracker.flush();
+  assert.deepEqual(JSON.parse(local.getItem(key) ?? "null"), {
+    columnWidths: { name: 240 },
+    hiddenColumns: ["status"],
+    shownColumns: ["updated"],
   });
 
-  try {
-    // A fitted grid reports effective widths from its raw API, but the autosave
-    // host starts with no explicit overrides, so a fresh view stays fitted.
-    const first = createFittingGrid(900);
-    const firstWidthHost = createUserResizeViewHost(first.api);
-    const firstViews = createNamedViews(firstWidthHost.host, {
-      storage: familyViewStorage("snaps"),
-    });
-    assert.deepEqual(first.api.getState().columnWidths, {
-      name: 300,
-      status: 300,
-      updated: 300,
-    });
-    firstViews.save(autosaveSlot);
-    assert.deepEqual(
-      firstViews.list()[0]?.state.columnWidths,
-      {},
-      "fresh autosave must not persist fitted effective widths",
-    );
+  const reloaded = createFittingGrid(1200);
+  const reloadedHost = createUserResizeViewHost(reloaded.api);
+  gridColumnPreferences("search").restore(
+    reloaded.api,
+    reloadedHost.host,
+    defaults,
+  );
+  assert.deepEqual(reloaded.api.getState().columnWidths, {
+    name: 240,
+    status: 480,
+    updated: 480,
+  });
+  assert.deepEqual(reloaded.api.getState().hiddenColumns, ["status"]);
+  reloaded.setContainerWidth(1500);
+  assert.deepEqual(reloaded.api.getState().columnWidths, {
+    name: 240,
+    status: 630,
+    updated: 630,
+  });
 
-    // The public onColumnResize callback is the durable signal for a user drag.
-    first.resizeUserColumn("name", 240);
-    firstWidthHost.recordResize("name", 240);
-    firstViews.save(autosaveSlot);
-    assert.deepEqual(firstViews.list()[0]?.state.columnWidths, { name: 240 });
+  const family = createFittingGrid(900);
+  gridColumnPreferences({ family: "snaps" }).restore(
+    family.api,
+    createUserResizeViewHost(family.api).host,
+    defaults,
+  );
+  assert.deepEqual(family.api.getState().hiddenColumns, ["updated"]);
+  assert.deepEqual(family.api.getState().columnWidths, {
+    name: 300,
+    status: 300,
+    updated: 300,
+  });
+  assert.equal(
+    encodeView?.(
+      /** @type {import("../src/lib/gridViewUrl").SharedGridView} */ ({
+        ...{ columnWidths: { name: 240 } },
+      }),
+    ),
+    null,
+  );
+});
 
-    // Reload into a wider container: only the dragged column is fixed, and the
-    // untouched columns divide the remaining available width.
-    const restored = createFittingGrid(1200);
-    const restoredWidthHost = createUserResizeViewHost(restored.api);
-    const restoredViews = createNamedViews(restoredWidthHost.host, {
-      storage: familyViewStorage("snaps"),
-    });
-    assert.equal(restoredViews.load(autosaveSlot), true);
-    assert.deepEqual(restored.api.getState().columnWidths, {
-      name: 240,
-      status: 480,
-      updated: 480,
-    });
-
-    // Later container changes re-fit untouched columns without overriding the
-    // user's explicit width.
-    restored.setContainerWidth(1500);
-    assert.deepEqual(restored.api.getState().columnWidths, {
-      name: 240,
-      status: 630,
-      updated: 630,
-    });
-
-    // The built-in "Reset columns" menu action clears SvGrid's explicit
-    // widths without firing onColumnResize. Clear the autosave-side override
-    // map as well, then verify the reloaded grid fits the current container.
-    const detachAutosave = attachAutoSavedView(
-      restoredWidthHost.host,
-      restoredViews,
-      { skipRestore: true, intervalMs: 100 },
-    );
-    try {
-      restored.resetColumns();
-      restoredWidthHost.resetResizes();
-      await new Promise((resolve) => setTimeout(resolve, 125));
-    } finally {
-      detachAutosave();
-    }
-    assert.deepEqual(restoredViews.list()[0]?.state.columnWidths, {});
-
-    const resetReload = createFittingGrid(1500);
-    const resetWidthHost = createUserResizeViewHost(resetReload.api);
-    const resetViews = createNamedViews(resetWidthHost.host, {
-      storage: familyViewStorage("snaps"),
-    });
-    assert.equal(resetViews.load(autosaveSlot), true);
-    assert.deepEqual(resetReload.api.getState().columnWidths, {
-      name: 500,
-      status: 500,
-      updated: 500,
-    });
-
-    // An old bare-array snapshot has full effective width maps. Migration
-    // preserves its filter state but drops widths and immediately rewrites the
-    // storage into the versioned format.
-    sessionStorage.setItem(
-      "test-observer-grid-view:debs",
-      JSON.stringify([
-        {
-          name: autosaveSlot,
-          createdAt: 1,
-          state: {
-            globalFilter: "legacy filter",
-            columnWidths: { name: 300, status: 300, updated: 300 },
-          },
+void test("family working views discard old layout without migrating it", (t) => {
+  assert.ok(familyViewStorage);
+  const session = new MemorySessionStorage();
+  setStorageForTest(t, "sessionStorage", session);
+  const key = "test-observer-grid-view:snaps";
+  const old = JSON.stringify({
+    version: 2,
+    views: [
+      {
+        name: "__autosave",
+        createdAt: 1,
+        state: {
+          globalFilter: "working query",
+          columnWidths: { name: 240 },
+          hiddenColumns: ["status"],
         },
-      ]),
-    );
-    const legacy = createFittingGrid(1500);
-    const legacyWidthHost = createUserResizeViewHost(legacy.api);
-    const legacyViews = createNamedViews(legacyWidthHost.host, {
-      storage: familyViewStorage("debs"),
-    });
-    assert.equal(legacyViews.load(autosaveSlot), true);
-    assert.equal(legacy.api.getState().globalFilter, "legacy filter");
-    assert.deepEqual(legacy.api.getState().columnWidths, {
-      name: 500,
-      status: 500,
-      updated: 500,
-    });
-    const migratedSnapshot = sessionStorage.getItem(
-      "test-observer-grid-view:debs",
-    );
-    assert.ok(migratedSnapshot);
-    const migrated = /** @type {unknown} */ (JSON.parse(migratedSnapshot));
-    assert.ok(isRecord(migrated));
-    assert.equal(migrated.version, 2);
-    assert.ok(Array.isArray(migrated.views));
-    const migratedView = /** @type {unknown} */ (migrated.views[0]);
-    assert.ok(isRecord(migratedView));
-    assert.ok(isRecord(migratedView.state));
-    assert.equal("columnWidths" in migratedView.state, false);
-
-    // Widths remain outside shareable URL state.
-    const shareStateWithWidth =
-      /** @type {import("../src/lib/gridViewUrl").SharedGridView & { columnWidths: Record<string, number> }} */ ({
-        columnWidths: { name: 240 },
-      });
-    assert.equal(encodeView?.(shareStateWithWidth), null);
-  } finally {
-    if (originalSessionStorage) {
-      Object.defineProperty(
-        globalThis,
-        "sessionStorage",
-        originalSessionStorage,
-      );
-    } else {
-      Reflect.deleteProperty(globalThis, "sessionStorage");
-    }
-  }
-});
-
-void test("family grid wires fit and resize events into the autosave policy", async () => {
-  const componentSource = await readFile(
-    new URL(
-      "../src/lib/components/dashboard/ArtefactTable.svelte",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  const actionSource = await readFile(
-    new URL(
-      "../src/lib/components/dashboard/trackColumnWidthActions.ts",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  assert.match(componentSource, /fitColumns/);
-  assert.match(componentSource, /onColumnResize=\{handleColumnResize\}/);
-  assert.match(componentSource, /createUserResizeViewHost\(ready\)/);
-  assert.match(componentSource, /attachAutoSavedView\(viewHost/);
-  assert.match(actionSource, /action === ["']Reset columns["']/);
-  assert.match(actionSource, /persistence\.resetResizes\(\)/);
-  assert.match(componentSource, /use:trackColumnWidthActions/);
-});
-
-void test("Search grid autosaves sparse resize overrides to isolated session storage", async () => {
-  if (
-    !createUserResizeViewHost ||
-    !familyViewStorage ||
-    !searchGridViewStorage ||
-    !autosaveSlot ||
-    !createNamedViews ||
-    !attachAutoSavedView ||
-    !encodeView
-  ) {
-    throw new Error("Grid view helpers were not loaded");
-  }
-
-  const originalSessionStorage = Object.getOwnPropertyDescriptor(
-    globalThis,
-    "sessionStorage",
-  );
-  const sessionStorage = new MemorySessionStorage();
-  Object.defineProperty(globalThis, "sessionStorage", {
-    configurable: true,
-    value: sessionStorage,
+      },
+    ],
   });
+  session.setItem(key, old);
+  const storage = familyViewStorage("snaps");
+  const views = storage.read();
+  assert.equal(views[0]?.state.globalFilter, "working query");
+  assert.deepEqual(views[0]?.state.columnWidths, {});
+  assert.deepEqual(views[0]?.state.hiddenColumns, []);
+  assert.equal(session.getItem(key), old);
+  storage.write(views);
+  assert.doesNotMatch(session.getItem(key) ?? "", /columnWidths|hiddenColumns/);
+});
 
-  const familyViews = familyViewStorage("snaps");
-  familyViews.write([
-    {
-      name: autosaveSlot,
-      createdAt: 1,
-      state: { columnWidths: { name: 222 } },
+void test("unchanged tabs and shared views do not overwrite local edits", (t) => {
+  assert.ok(gridColumnPreferences);
+  assert.ok(createUserResizeViewHost);
+  const local = new MemorySessionStorage();
+  setStorageForTest(t, "localStorage", local);
+  const key = "test-observer:column-preferences:v1:family:snaps";
+  const defaults = ["updated"];
+  local.setItem(
+    key,
+    JSON.stringify({
+      columnWidths: {},
+      hiddenColumns: [],
+      shownColumns: ["updated"],
+    }),
+  );
+  const grid = createFittingGrid(900);
+  const host = createUserResizeViewHost(grid.api);
+  const prefs = gridColumnPreferences({ family: "snaps" });
+  prefs.restore(grid.api, host.host, defaults);
+  grid.api.setColumnVisible("updated", false); // shared link overlay
+  const tracker = prefs.track(grid.api, host.host, defaults);
+  t.after(() => {
+    tracker.stop();
+  });
+  tracker.flush();
+  assert.deepEqual(JSON.parse(local.getItem(key) ?? "null"), {
+    columnWidths: {},
+    hiddenColumns: [],
+    shownColumns: ["updated"],
+  });
+  local.setItem(
+    key,
+    JSON.stringify({
+      columnWidths: { status: 321 },
+      hiddenColumns: ["name"],
+      shownColumns: ["updated"],
+    }),
+  );
+  tracker.flush();
+  assert.deepEqual(JSON.parse(local.getItem(key) ?? "null"), {
+    columnWidths: { status: 321 },
+    hiddenColumns: ["name"],
+    shownColumns: ["updated"],
+  });
+  host.recordResize("name", 240);
+  tracker.flush();
+  assert.deepEqual(JSON.parse(local.getItem(key) ?? "null"), {
+    columnWidths: { status: 321, name: 240 },
+    hiddenColumns: ["name"],
+    shownColumns: ["updated"],
+  });
+});
+
+void test("invalid or blocked storage leaves a usable column layout", (t) => {
+  assert.ok(gridColumnPreferences);
+  assert.ok(createUserResizeViewHost);
+  const key = "test-observer:column-preferences:v1:search";
+  const storage = new MemorySessionStorage();
+  storage.setItem(
+    key,
+    JSON.stringify({
+      columnWidths: { removed: 99, status: -1 },
+      shownColumns: ["removed"],
+      hiddenColumns: ["removed"],
+    }),
+  );
+  setStorageForTest(t, "localStorage", {
+    getItem: (id) => storage.getItem(id),
+    setItem() {
+      throw new Error("browser storage unavailable");
     },
-  ]);
-  const familySnapshot = sessionStorage.getItem(
-    "test-observer-grid-view:snaps",
+  });
+  const preferences = gridColumnPreferences("search");
+  const original = createFittingGrid(900);
+  const host = createUserResizeViewHost(original.api);
+  preferences.restore(original.api, host.host, ["updated"]);
+  assert.deepEqual(original.api.getState().hiddenColumns, ["updated"]);
+  assert.deepEqual(host.host.getState().columnWidths, {});
+  const tracker = preferences.track(original.api, host.host, ["updated"]);
+  original.api.setColumnVisible("updated", true);
+  tracker.stop();
+  const remounted = createFittingGrid(900);
+  preferences.restore(
+    remounted.api,
+    createUserResizeViewHost(remounted.api).host,
+    ["updated"],
   );
-
-  const first = createFittingGrid(900);
-  const firstWidthHost = createUserResizeViewHost(first.api);
-  const firstViews = createNamedViews(firstWidthHost.host, {
-    storage: searchGridViewStorage(),
-  });
-  const detachAutosave = attachAutoSavedView(firstWidthHost.host, firstViews, {
-    skipRestore: true,
-    intervalMs: 100,
-  });
-
-  try {
-    assert.deepEqual(first.api.getState().columnWidths, {
-      name: 300,
-      status: 300,
-      updated: 300,
-    });
-    assert.equal(
-      sessionStorage.getItem("test-observer-search-grid-view"),
-      null,
-      "fresh Search autosave must not serialize fitted effective widths",
-    );
-
-    // Even an explicit initial snapshot contains no fitted width overrides.
-    firstViews.save(autosaveSlot);
-    const freshSnapshot = sessionStorage.getItem(
-      "test-observer-search-grid-view",
-    );
-    assert.ok(freshSnapshot);
-    const freshSnapshotValue = /** @type {unknown} */ (
-      JSON.parse(freshSnapshot)
-    );
-    assert.ok(Array.isArray(freshSnapshotValue));
-    const freshViews =
-      /** @type {Array<{ name: string; state: { columnWidths: Record<string, number> } }>} */ (
-        freshSnapshotValue
-      );
-    const freshView = freshViews.find((view) => view.name === autosaveSlot);
-    assert.ok(freshView);
-    assert.deepEqual(freshView.state.columnWidths, {});
-    assert.deepEqual(Object.keys(freshView.state), ["columnWidths"]);
-
-    // SvGrid's public resize callback records only the explicitly dragged
-    // column; autosave persists that sparse map to Search's dedicated key.
-    first.resizeUserColumn("name", 240);
-    firstWidthHost.recordResize("name", 240);
-    await new Promise((resolve) => setTimeout(resolve, 125));
-    const savedSnapshot = sessionStorage.getItem(
-      "test-observer-search-grid-view",
-    );
-    assert.ok(savedSnapshot);
-    const savedSnapshotValue = /** @type {unknown} */ (
-      JSON.parse(savedSnapshot)
-    );
-    assert.ok(Array.isArray(savedSnapshotValue));
-    const savedViews =
-      /** @type {Array<{ name: string; state: { columnWidths: Record<string, number> } }>} */ (
-        savedSnapshotValue
-      );
-    const savedView = savedViews.find((view) => view.name === autosaveSlot);
-    assert.ok(savedView);
-    assert.deepEqual(savedView.state.columnWidths, { name: 240 });
-    assert.deepEqual(Object.keys(savedView.state), ["columnWidths"]);
-    assert.equal(
-      sessionStorage.getItem("test-observer-grid-view:snaps"),
-      familySnapshot,
-      "Search persistence must not overwrite family view storage",
-    );
-
-    const restored = createFittingGrid(1200);
-    const restoredWidthHost = createUserResizeViewHost(restored.api);
-    const restoredViews = createNamedViews(restoredWidthHost.host, {
-      storage: searchGridViewStorage(),
-    });
-    assert.equal(restoredViews.load(autosaveSlot), true);
-    assert.deepEqual(restored.api.getState().columnWidths, {
-      name: 240,
-      status: 480,
-      updated: 480,
-    });
-    restored.setContainerWidth(1500);
-    assert.deepEqual(restored.api.getState().columnWidths, {
-      name: 240,
-      status: 630,
-      updated: 630,
-    });
-
-    const shareStateWithWidth =
-      /** @type {import("../src/lib/gridViewUrl").SharedGridView & { columnWidths: Record<string, number> }} */ ({
-        columnWidths: { name: 240 },
-      });
-    assert.equal(
-      encodeView(shareStateWithWidth),
-      null,
-      "column widths must remain outside URL state",
-    );
-  } finally {
-    detachAutosave();
-    if (originalSessionStorage) {
-      Object.defineProperty(
-        globalThis,
-        "sessionStorage",
-        originalSessionStorage,
-      );
-    } else {
-      Reflect.deleteProperty(globalThis, "sessionStorage");
-    }
-  }
+  assert.deepEqual(remounted.api.getState().hiddenColumns, []);
 });
 
-void test("Search grid wires resize persistence and menu action tracking", async () => {
-  const componentSource = await readFile(
-    new URL("../src/routes/test-results/+page.svelte", import.meta.url),
-    "utf8",
-  );
-  assert.match(componentSource, /fitColumns/);
-  assert.match(componentSource, /columnResize/);
-  assert.match(componentSource, /onColumnResize=\{handleColumnResize\}/);
-  assert.match(componentSource, /onApiReady=\{handleApiReady\}/);
-  assert.match(componentSource, /createUserResizeViewHost\(ready\)/);
-  assert.match(componentSource, /searchGridViewStorage\(\)/);
-  assert.match(componentSource, /attachAutoSavedView\(viewHost/);
-  assert.match(componentSource, /use:trackColumnWidthActions/);
-  assert.match(componentSource, /detachAutosave\?\.\(\)/);
-  assert.match(componentSource, /virtualization/);
-  assert.match(componentSource, /enableRowHover/);
-});
+/** @param {import("node:test").TestContext} t @param {string} name @param {Pick<Storage, "getItem" | "setItem">} storage */
+function setStorageForTest(t, name, storage) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, name);
+  Object.defineProperty(globalThis, name, {
+    configurable: true,
+    value: storage,
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, name, original);
+    else Reflect.deleteProperty(globalThis, name);
+  });
+}
 
 void test("family grid menu actions persist only measured width overrides", async () => {
   if (
     !createUserResizeViewHost ||
-    !familyViewStorage ||
-    !autosaveSlot ||
-    !createNamedViews ||
-    !attachAutoSavedView ||
+    !gridColumnPreferences ||
     !createTrackColumnWidthActions
   ) {
     throw new Error("Grid view helpers were not loaded");
   }
 
-  const originalSessionStorage = Object.getOwnPropertyDescriptor(
+  const originalLocalStorage = Object.getOwnPropertyDescriptor(
     globalThis,
-    "sessionStorage",
+    "localStorage",
   );
   const originalElement = Object.getOwnPropertyDescriptor(
     globalThis,
     "Element",
   );
   const browserWindow = new Window();
-  const sessionStorage = new MemorySessionStorage();
-  Object.defineProperty(globalThis, "sessionStorage", {
+  const localStorage = new MemorySessionStorage();
+  Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
-    value: sessionStorage,
+    value: localStorage,
   });
   Object.defineProperty(globalThis, "Element", {
     configurable: true,
@@ -431,9 +273,20 @@ void test("family grid menu actions persist only measured width overrides", asyn
 
   const grid = createFittingGrid(900);
   const persistence = createUserResizeViewHost(grid.api);
-  const views = createNamedViews(persistence.host, {
-    storage: familyViewStorage("snaps"),
-  });
+  const preferences = gridColumnPreferences({ family: "snaps" });
+  const tracking = preferences.track(grid.api, persistence.host, []);
+  const savedWidths = () => {
+    const raw = /** @type {unknown} */ (
+      JSON.parse(
+        localStorage.getItem(
+          "test-observer:column-preferences:v1:family:snaps",
+        ) ?? "null",
+      )
+    );
+    const saved =
+      /** @type {{ columnWidths: Record<string, number> } | null} */ (raw);
+    return saved?.columnWidths;
+  };
   const wrapper = browserWindow.document.createElement("div");
   wrapper.innerHTML = `
     <div class="sv-grid-root">
@@ -458,13 +311,10 @@ void test("family grid menu actions persist only measured width overrides", asyn
   const action = trackColumnWidthActions(
     /** @type {HTMLDivElement} */ (/** @type {unknown} */ (wrapper)),
   );
-  const detachAutosave = attachAutoSavedView(persistence.host, views, {
-    skipRestore: true,
-    intervalMs: 100,
-  });
-
-  const waitForAutosave = () =>
-    new Promise((resolve) => setTimeout(resolve, 125));
+  const waitForAutosave = async () => {
+    await Promise.resolve(); // menu handler captures widths in a microtask
+    tracking.flush();
+  };
   /**
    * @param {string} label
    * @param {() => void} applyGridAction
@@ -486,13 +336,13 @@ void test("family grid menu actions persist only measured width overrides", asyn
     grid.resizeUserColumn("name", 240);
     persistence.recordResize("name", 240);
     await waitForAutosave();
-    assert.deepEqual(views.list()[0]?.state.columnWidths, { name: 240 });
+    assert.deepEqual(savedWidths(), { name: 240 });
 
     clickMenuItem("Autosize this column", () => {
       grid.resizeUserColumn("status", 360);
     });
     await waitForAutosave();
-    assert.deepEqual(views.list()[0]?.state.columnWidths, {
+    assert.deepEqual(savedWidths(), {
       name: 240,
       status: 360,
     });
@@ -503,12 +353,12 @@ void test("family grid menu actions persist only measured width overrides", asyn
       // The updated column has no rendered cell, so SvGrid cannot measure it.
     });
     await waitForAutosave();
-    assert.deepEqual(views.list()[0]?.state.columnWidths, {
+    assert.deepEqual(savedWidths(), {
       name: 250,
       status: 350,
     });
     assert.equal(
-      Object.hasOwn(views.list()[0]?.state.columnWidths ?? {}, "updated"),
+      Object.hasOwn(savedWidths() ?? {}, "updated"),
       false,
       "unmeasurable fitted columns must not become persisted overrides",
     );
@@ -517,32 +367,28 @@ void test("family grid menu actions persist only measured width overrides", asyn
       grid.resetColumns();
     });
     await waitForAutosave();
-    assert.deepEqual(views.list()[0]?.state.columnWidths, {});
+    assert.deepEqual(savedWidths(), {});
 
     const resetReload = createFittingGrid(1200);
-    const resetViews = createNamedViews(
+    preferences.restore(
+      resetReload.api,
       createUserResizeViewHost(resetReload.api).host,
-      { storage: familyViewStorage("snaps") },
+      [],
     );
-    assert.equal(resetViews.load(autosaveSlot), true);
     assert.deepEqual(resetReload.api.getState().columnWidths, {
       name: 400,
       status: 400,
       updated: 400,
     });
   } finally {
-    detachAutosave();
+    tracking.stop();
     action.destroy();
     wrapper.remove();
     await browserWindow.happyDOM.abort();
-    if (originalSessionStorage) {
-      Object.defineProperty(
-        globalThis,
-        "sessionStorage",
-        originalSessionStorage,
-      );
+    if (originalLocalStorage) {
+      Object.defineProperty(globalThis, "localStorage", originalLocalStorage);
     } else {
-      Reflect.deleteProperty(globalThis, "sessionStorage");
+      Reflect.deleteProperty(globalThis, "localStorage");
     }
     if (originalElement) {
       Object.defineProperty(globalThis, "Element", originalElement);
@@ -562,6 +408,7 @@ function createFittingGrid(initialContainerWidth) {
   let containerWidth = initialContainerWidth;
   let userWidths = /** @type {Record<string, number>} */ ({});
   let globalFilter = "";
+  const hidden = new Set();
 
   const effectiveWidths = () => {
     const untouched = columns.filter((id) => !Object.hasOwn(userWidths, id));
@@ -575,7 +422,12 @@ function createFittingGrid(initialContainerWidth) {
 
   const api = {
     getColumns() {
-      return columns.map((id) => ({ id }));
+      return columns.map((id) => ({ id, visible: !hidden.has(id) }));
+    },
+    /** @param {string} id @param {boolean} visible */
+    setColumnVisible(id, visible) {
+      if (visible) hidden.delete(id);
+      else hidden.add(id);
     },
     getState() {
       return {
@@ -585,7 +437,7 @@ function createFittingGrid(initialContainerWidth) {
         columnWidths: effectiveWidths(),
         columnPinning: { left: [], right: [] },
         columnOrder: [...columns],
-        hiddenColumns: [],
+        hiddenColumns: [...hidden],
         globalFilter,
         columnFilters: {},
         facetFilters: {},
@@ -610,17 +462,13 @@ function createFittingGrid(initialContainerWidth) {
     },
     resetColumns() {
       userWidths = {};
+      hidden.clear();
     },
     /** @param {number} width */
     setContainerWidth(width) {
       containerWidth = width;
     },
   };
-}
-
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-function isRecord(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 class MemorySessionStorage {

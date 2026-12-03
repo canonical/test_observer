@@ -2,6 +2,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 <script lang="ts">
   import { SvelteURLSearchParams } from "svelte/reactivity";
+  import {
+    Button,
+    Textarea,
+    TextInput,
+  } from "@canonical/svelte-ds-app-launchpad";
   import { silentApi } from "$lib/api/client";
 
   type LookupField =
@@ -19,10 +24,12 @@
     field,
     families = [],
     onselect,
+    selection,
   }: {
     field: LookupField;
     families?: string[];
     onselect: (values: string[]) => void;
+    selection?: { values: string[]; onremove: (value: string) => void };
   } = $props();
   const id = $props.id();
   let query = $state("");
@@ -30,32 +37,47 @@
   let status = $state<"idle" | "loading" | "ready" | "error">("idle");
   let retry = $state(0);
   let generation = 0;
+  let picker: HTMLDivElement;
+  let suggestionList = $state<HTMLUListElement>();
+  const options = $derived(
+    selection
+      ? suggestions.filter(({ value }) => !selection.values.includes(value))
+      : suggestions,
+  );
   const isId = $derived(field === "issues" || field === "reviewer_ids");
+  const idLines = $derived(
+    query
+      .split(/\r?\n/)
+      .map((part) => part.trim())
+      .filter(Boolean),
+  );
+  const lookupQuery = $derived(isId && idLines.length > 1 ? "" : query.trim());
+  function isValidId(value: string) {
+    return (
+      /^[1-9]\d*$/.test(value) &&
+      Number.isSafeInteger(Number(value)) &&
+      Number(value) <= 2_147_483_647
+    );
+  }
   const invalidIdQuery = $derived(
-    isId &&
-      query.trim() !== "" &&
-      query.split(",").some((part) => {
-        const value = part.trim();
-        const idValue = Number(value);
-        return (
-          !/^[1-9]\d*$/.test(value) ||
-          !Number.isSafeInteger(idValue) ||
-          idValue > 2_147_483_647
-        );
-      }),
+    isId && idLines.some((value) => !isValidId(value)),
   );
   const helper = $derived(
     status === "error"
-      ? "Suggestions unavailable. You can still add an exact value or ID."
+      ? "Suggestions unavailable. You can still add an exact entry."
       : status === "loading"
         ? "Loading suggestions…"
-        : status === "ready" && query.trim().length >= 2 && suggestions.length === 0
-          ? "No suggestions found; exact entry is still available."
-          : null,
+        : status === "ready" && lookupQuery.length >= 2 && options.length === 0
+          ? selection
+            ? "No unselected matches."
+            : "No suggestions found; exact entry is still available."
+          : selection && status === "ready" && options.length
+            ? "Select a suggestion (up to 50 results)."
+            : null,
   );
 
   $effect(() => {
-    const text = query.trim();
+    const text = lookupQuery;
     const familyValues = [...new Set(families)].sort();
     void retry;
     const current = ++generation;
@@ -160,39 +182,50 @@
 
   function selectExact(value: string) {
     if (isId) {
-      if (
-        !/^[1-9]\d*$/.test(value) ||
-        !Number.isSafeInteger(Number(value)) ||
-        Number(value) > 2_147_483_647
-      )
-        return;
+      if (!isValidId(value)) return;
     } else if (value.trim() === "") return;
     onselect([value]);
     query = "";
+    if (selection || isId) lookupInput()?.focus();
+  }
+
+  function lookupInput() {
+    return picker.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      'input[type="search"], textarea',
+    );
+  }
+
+  function clearInput() {
+    query = "";
+    lookupInput()?.focus();
+  }
+
+  function navigateSuggestions(event: KeyboardEvent) {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const buttons =
+      suggestionList?.querySelectorAll<HTMLButtonElement>("button");
+    if (!buttons?.length) return;
+    const targets = [lookupInput(), ...buttons];
+    const index = targets.findIndex((target) => target === event.currentTarget);
+    if (index < 0) return;
+    event.preventDefault();
+    const next = index + (event.key === "ArrowDown" ? 1 : -1);
+    targets[Math.max(0, Math.min(next, targets.length - 1))]?.focus();
   }
 
   function addExact() {
     if (!query.trim()) return;
     if (isId) {
-      const ids = query.split(",").map((value) => value.trim());
-      if (
-        ids.some(
-          (value) =>
-            !/^[1-9]\d*$/.test(value) ||
-            !Number.isSafeInteger(Number(value)) ||
-            Number(value) > 2_147_483_647,
-        )
-      )
-        return;
-      onselect([...new Set(ids)]);
-      query = "";
+      if (invalidIdQuery) return;
+      onselect([...new Set(idLines)]);
+      clearInput();
       return;
     }
     selectExact(query);
   }
 </script>
 
-<div class="suggestion-picker" data-suggestion-field={field}>
+<div class="suggestion-picker" data-suggestion-field={field} bind:this={picker}>
   <label for={id}
     >Find {field === "reviewer_ids"
       ? "reviewers"
@@ -200,81 +233,134 @@
         ? "issues"
         : field.replaceAll("_", " ")}</label
   >
-  <input
-    {id}
-    type="search"
-    autocomplete="off"
-    bind:value={query}
-    onkeydown={(event) => {
-      if (event.key === "Enter") event.preventDefault();
-    }}
-  />
+  {#if isId}
+    <Textarea
+      {id}
+      rows={[1, 8]}
+      aria-describedby={`${id}-hint`}
+      bind:value={query}
+      onkeydown={navigateSuggestions}
+    />
+    <p id={`${id}-hint`} class="hint">
+      Search by name, or enter one ID per line.
+    </p>
+  {:else}
+    <TextInput
+      {id}
+      density="dense"
+      name={selection ? field : undefined}
+      type="search"
+      autocomplete="off"
+      aria-describedby={selection ? `${id}-hint` : undefined}
+      bind:value={query}
+      onkeydown={(event) => {
+        if (event.key === "Enter") event.preventDefault();
+        else navigateSuggestions(event);
+      }}
+    />
+  {/if}
+  {#if selection}
+    <p id={`${id}-hint`} class="hint">
+      Type at least 2 characters for suggestions.
+    </p>
+  {/if}
   {#if helper}
     <p class="hint" role="status">{helper}</p>
   {/if}
   {#if status === "error"}
-    <button type="button" onclick={() => retry++}>Retry suggestions</button>
+    <Button type="button" density="dense" onclick={() => retry++}
+      >Retry suggestions</Button
+    >
   {/if}
-  {#if suggestions.length}
-    <ul aria-label={`${field.replaceAll("_", " ")} suggestions`}>
-      {#each suggestions as item (item.value)}
+  {#if options.length}
+    <ul
+      bind:this={suggestionList}
+      aria-label={`${field.replaceAll("_", " ")} suggestions`}
+    >
+      {#each options as item (item.value)}
         <li>
-          <button type="button" onclick={() => selectExact(item.value)}
-            >{item.label}</button
+          <Button
+            class="lookup-option"
+            type="button"
+            density="dense"
+            onclick={() => selectExact(item.value)}
+            onkeydown={navigateSuggestions}>{item.label}</Button
           >
         </li>
       {/each}
     </ul>
   {/if}
-  <button type="button" onclick={addExact} disabled={!query.trim()}>
-    {isId ? "Add exact ID" : "Add exact value"}
-  </button>
+  <div class="lookup-actions">
+    <Button
+      type="button"
+      density="dense"
+      onclick={addExact}
+      disabled={!query.trim() || invalidIdQuery}
+    >
+      {isId ? "Add exact IDs" : "Add exact value (if not shown)"}
+    </Button>
+    {#if selection && query}
+      <Button type="button" density="dense" onclick={clearInput}
+        >Clear input</Button
+      >
+    {/if}
+  </div>
+  {#if selection && query}
+    <p class="hint">Choose a suggestion or add an exact value.</p>
+  {/if}
+  {#if selection}
+    {#if selection.values.length}
+      <ul class="selected-values" aria-label={`Selected ${field}`}>
+        {#each selection.values as value (value)}
+          <li>
+            <span>{value}</span>
+            <Button
+              type="button"
+              density="dense"
+              class="lookup-remove"
+              aria-label={`Remove selected ${value}`}
+              onclick={() => {
+                selection?.onremove(value);
+                lookupInput()?.focus();
+              }}>Remove</Button
+            >
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="hint">No selected values.</p>
+    {/if}
+  {/if}
   {#if invalidIdQuery}
-    <p class="hint" role="alert">
-      Use positive supported integer IDs; comma-separated IDs are allowed.
-    </p>
+    <p class="hint" role="alert">Enter positive integer IDs, one per line.</p>
   {/if}
 </div>
 
 <style>
   .suggestion-picker {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
     min-width: 0;
     gap: 0.25rem;
   }
   label {
     font-size: 0.8125rem;
   }
-  input,
-  button {
-    box-sizing: border-box;
-    min-height: 2rem;
-    border: 1px solid var(--lp-color-border-default, #ccc);
-    border-radius: 0.25rem;
-    color: var(--lp-color-text-default, #222);
-    background: var(--lp-color-background-default, #fff);
-    font: inherit;
+  .suggestion-picker :global(.text-input) {
+    width: min(100%, 17.5rem);
   }
-  input {
+  .suggestion-picker :global(.textarea) {
     width: 100%;
-    padding: 0.25rem 0.5rem;
-    appearance: none;
+    resize: vertical;
   }
-  button {
-    appearance: none;
-    cursor: pointer;
-    padding: 0.25rem 0.625rem;
-  }
-  button:disabled {
-    cursor: default;
-    opacity: 0.55;
-  }
-  input:focus-visible,
-  button:focus-visible {
-    outline: 2px solid var(--lp-color-brand-default, #06c);
-    outline-offset: 1px;
+  .lookup-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
   }
   ul {
+    width: 100%;
     max-height: 10rem;
     overflow: auto;
     margin: 0.25rem 0;
@@ -284,10 +370,27 @@
   li {
     margin: 0.25rem 0;
   }
-  li button {
-    width: 100%;
+  li :global(.lookup-option) {
+    max-width: 100%;
     text-align: left;
+  }
+  li :global(.lookup-option .button-content) {
+    min-width: 0;
+    white-space: normal;
     overflow-wrap: anywhere;
+  }
+  .selected-values li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .selected-values span {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .selected-values :global(.lookup-remove) {
+    flex-shrink: 0;
   }
   .hint {
     margin: 0.25rem 0;
