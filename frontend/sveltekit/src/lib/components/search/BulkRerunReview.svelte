@@ -64,7 +64,6 @@
   let operation = $state<RerunOperation>("create");
   let onlyLatest = $state(true);
   let excludeArchived = $state(true);
-  let exact = $state(false);
   let priority = $state("0");
   let acknowledged = $state(false);
   let permissions = $state.raw<BulkPermissions | null>(null);
@@ -96,7 +95,7 @@
           onlyLatestExecutions: target.kind === "query" ? onlyLatest : false,
           excludeArchivedArtefacts:
             target.kind === "query" ? excludeArchived : false,
-          explicitMode: exact ? "exact" : "guarded",
+          explicitMode: "exact",
           ...(operation === "create" ? { priority: priorityValue } : {}),
         })
       : null,
@@ -141,6 +140,9 @@
         ? preview.count
         : null,
   );
+  const needsAcknowledgment = $derived(
+    target?.kind === "query" && count !== null && count > 50,
+  );
   const canSubmit = $derived(
     open &&
       !busy &&
@@ -151,7 +153,7 @@
       permission.ok &&
       count !== null &&
       count > 0 &&
-      (count <= 50 || acknowledged),
+      (!needsAcknowledgment || acknowledged),
   );
   const matchingResultsUrl = $derived(
     open &&
@@ -212,7 +214,6 @@
       priority,
       onlyLatest,
       excludeArchived,
-      exact,
     ]);
     untrack(() => {
       if (signature === lastPreview) return;
@@ -303,7 +304,6 @@
     operation = action;
     onlyLatest = action === "create";
     excludeArchived = action === "create";
-    exact = false;
     lastPreview = "";
     priority = "0";
     acknowledged = false;
@@ -499,9 +499,7 @@
           {/each}
         {/if}
         {#if ids && !ids.ok}<p role="alert">{ids.reason}</p>
-        {:else if plan && !plan.ok && (target?.kind !== "explicit" || exact || (operation === "create" && !(Math.abs(priorityValue) <= 1_000_000)))}<p
-            role="alert"
-          >
+        {:else if plan && !plan.ok}<p role="alert">
             {plan.reason}
           </p>{/if}
         {#if !permission.ok}<p role={checking ? "status" : "alert"}>
@@ -569,22 +567,15 @@
           </p>
           {#if target?.kind === "explicit"}
             <p class="exact-scope-note">
-              The latest-execution and archive filters don’t apply to selected
-              rows.
+              The latest-execution and archive filters don’t apply to explicitly
+              selected rows.
               {#if operation === "create"}
                 If a rerun is already queued for one of these groups, its
                 priority will be set to the value above.
               {/if}
             </p>
-            <label class="option"
-              ><Checkbox
-                bind:checked={exact}
-                onchange={() => (acknowledged = false)}
-                disabled={busy || invalidated || terminal || !ids?.ok}
-              />Use these exact execution groups</label
-            >
           {/if}
-          {#if count !== null && count > 50}<label class="option acknowledgment"
+          {#if needsAcknowledgment}<label class="option acknowledgment"
               ><Checkbox
                 bind:checked={acknowledged}
                 disabled={busy || invalidated || terminal}

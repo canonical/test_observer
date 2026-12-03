@@ -466,7 +466,8 @@
           type="button"
           severity="brand"
           disabled={!canSubmit}
-          onclick={submit}>{busy ? "Submitting…" : "Create"}</Button
+          onclick={submit}
+          >{busy ? "Submitting…" : "Create attachment rule"}</Button
         ><Button type="button" disabled={busy} onclick={close}>Cancel</Button
         ></Modal.Content.Footer
       >

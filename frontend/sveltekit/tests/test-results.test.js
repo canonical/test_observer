@@ -3874,7 +3874,7 @@ void test("attachment rule on a compatible zero-result applied query persists in
       "(empty stage)",
     );
     await chooseIssue42(target);
-    bulkButton(target, "Create").click();
+    bulkButton(target, "Create attachment rule").click();
     await settlePromises();
     const mutation = harness.requests.find(
       ({ options }) => options.method === "POST",
@@ -3944,7 +3944,7 @@ void test("attachment rule picker allows existing issues without issue creation 
     await chooseIssue42(target, "a search term");
     assert.doesNotMatch(target.textContent, /That issue reference isn’t valid/);
     await chooseIssue42(target);
-    assert.equal(bulkButton(target, "Create").disabled, false);
+    assert.equal(bulkButton(target, "Create attachment rule").disabled, false);
   } finally {
     await unmountFromDocument(component, target);
   }
@@ -4048,19 +4048,24 @@ void test("detach all matches keeps false, newer predicates and raw metadata in 
 });
 
 for (const operation of /** @type {const} */ (["Create", "Delete"])) {
-  void test(`${operation} rerun uses exact execution groups only after opt-in and deduplicates results`, async () => {
+  void test(`${operation} rerun deduplicates explicitly selected results without a confirmation checkbox`, async () => {
     assert.ok(harness);
     harness.resetApi();
     harness.resetAuth();
-    harness.resetSearchUrl("http://localhost/test-results?artefacts=one");
+    harness.resetSearchUrl(
+      "http://localhost/test-results?artefacts=one&page_size=100",
+    );
     harness.setAuthHandler(() => Promise.resolve("authenticated"), {
       admin: true,
     });
-    const rows = makeRows(2, 50, 0);
-    rows[1].test_execution.id = rows[0].test_execution.id;
+    const rows = makeRows(51, 100, 0);
+    const executionId = rows[0].test_execution.id;
+    for (const row of rows) row.test_execution.id = executionId;
     harness.setHandler((path) =>
       Promise.resolve(
-        path.startsWith("test-executions/reruns") ? null : makePage(rows),
+        path.startsWith("test-executions/reruns")
+          ? null
+          : makePage(rows, { limit: 100 }),
       ),
     );
     const { component, target } = mountInDocument();
@@ -4078,33 +4083,26 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
       assert.doesNotMatch(review.textContent, /Refresh permissions/);
       assert.match(
         review.querySelector(".rerun-scope")?.textContent ?? "",
-        /2 selected test results\s+→\s+1 unique execution/,
+        /51 selected test results\s+→\s+1 unique execution/,
       );
       assert.equal(
         Boolean(review.querySelector('[aria-label="About rerun priority"]')),
         operation === "Create",
       );
       const submit = bulkButton(target, `${operation} rerun requests`);
-      assert.equal(submit.disabled, true);
-      const exact = [...target.querySelectorAll("dialog[open] label")].find(
-        (label) =>
-          label.textContent.includes("Use these exact execution groups"),
+      assert.ok(!review.querySelector('input[type="checkbox"]'));
+      const note = review.querySelector(".rerun-scope .exact-scope-note");
+      assert.ok(note);
+      assert.match(
+        note.textContent,
+        /filters don’t apply to explicitly\s+selected\s+rows/,
       );
-      assert.ok(exact);
-      assert.equal(
-        exact.parentElement?.classList.contains("rerun-scope"),
-        true,
-      );
-      const note = exact.previousElementSibling;
-      assert.match(note.textContent, /filters don’t apply to selected\s+rows/);
       assert.equal(
         note.textContent
           .replace(/\s+/g, " ")
           .includes("its priority will be set"),
         operation === "Create",
       );
-      clickButton(exact, 'input[type="checkbox"]');
-      await settlePromises();
       assert.equal(submit.disabled, false);
       submit.click();
       submit.click();
@@ -4126,7 +4124,7 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
       );
       assert.ok(mutation.options.body);
       assert.deepEqual(JSON.parse(mutation.options.body), {
-        test_execution_ids: [102],
+        test_execution_ids: [executionId],
         ...(operation === "Create" ? { priority: 0 } : {}),
       });
       assert.equal(bulkButton(target, "Bulk actions").disabled, true);
@@ -4147,10 +4145,10 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
     admin: true,
   });
   harness.setHandler((path) => {
-    if (path.startsWith("test-results?")) return Promise.resolve({ count: 10 });
+    if (path.startsWith("test-results?")) return Promise.resolve({ count: 60 });
     if (path.startsWith("test-executions/reruns")) return Promise.resolve(null);
     return Promise.resolve(
-      makePage(makeRows(30, 25, 0), { limit: 25, count: 30 }),
+      makePage(makeRows(80, 25, 0), { limit: 25, count: 80 }),
     );
   });
   const { component, target } = mountInDocument();
@@ -4158,7 +4156,7 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
     await settlePromises();
     clickButton(target, '[aria-label="Select all rows"]');
     await settlePromises();
-    bulkButton(target, "Select all 30 matches").click();
+    bulkButton(target, "Select all 80 matches").click();
     await settlePromises();
     await openBulkMenu(target);
     bulkButton(target, "Create Rerun Requests…").click();
@@ -4183,7 +4181,7 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
     assert.doesNotMatch(review.textContent, /Latest only replaces Older only/);
     assert.match(
       review.querySelector(".rerun-scope")?.textContent ?? "",
-      /30 Search results\s+→ 10\s+eligible results/,
+      /80 Search results\s+→ 60\s+eligible results/,
     );
     const preview = harness.requests
       .filter(({ path }) => path.startsWith("test-results?"))
@@ -4202,7 +4200,12 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
       );
       assert.equal(new URL(link, url).searchParams.get(field), expected);
     }
-    bulkButton(target, "Create rerun requests").click();
+    const submit = bulkButton(target, "Create rerun requests");
+    assert.equal(submit.disabled, true);
+    clickButton(review, '.acknowledgment input[type="checkbox"]');
+    await settlePromises();
+    assert.equal(submit.disabled, false);
+    submit.click();
     await settlePromises();
     const mutation = harness.requests.find(
       ({ options }) => options.method === "POST",
@@ -4321,13 +4324,13 @@ void test("a rule retry retains its issue only until the review closes", async (
     assert.equal(review.querySelector("header button"), null);
     assert.doesNotMatch(review.textContent, /Refresh permissions/);
     await chooseIssue42(target, "https://github.com/proj/repo/issues/41");
-    bulkButton(target, "Create").click();
+    bulkButton(target, "Create attachment rule").click();
     await settlePromises();
     assert.match(target.textContent, /Known rule failure/);
     assert.match(target.textContent, /Issue #41 was created or found/);
     const checksBeforeRetry = harness.authChecks.length;
-    assert.equal(bulkButton(target, "Create").disabled, false);
-    bulkButton(target, "Create").click();
+    assert.equal(bulkButton(target, "Create attachment rule").disabled, false);
+    bulkButton(target, "Create attachment rule").click();
     await settlePromises();
     assert.equal(harness.authChecks.length, checksBeforeRetry + 1);
     assert.deepEqual(
@@ -4343,10 +4346,10 @@ void test("a rule retry retains its issue only until the review closes", async (
     await settlePromises();
     bulkButton(target, "Create Attachment Rule…").click();
     await settlePromises();
-    assert.equal(bulkButton(target, "Create").disabled, true);
+    assert.equal(bulkButton(target, "Create attachment rule").disabled, true);
     assert.doesNotMatch(target.textContent, /Issue #41 was created or found/);
     await chooseIssue42(target);
-    bulkButton(target, "Create").click();
+    bulkButton(target, "Create attachment rule").click();
     await settlePromises();
     const write = harness.requests
       .filter(({ options }) => options.method)
