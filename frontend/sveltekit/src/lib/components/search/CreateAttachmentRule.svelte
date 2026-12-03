@@ -367,40 +367,9 @@
       </Modal.Content.Header>
       <Modal.Content.Body class="attachment-rule-body">
         <p>
-          This rule uses the applied filters and also matches future results.
-          Row selection and grid filters don’t limit it.
+          <strong>Note:</strong> This rule uses the applied filters and also matches
+          future results. Row selection and grid filters don’t limit it.
         </p>
-        <h3>Applied filters</h3>
-        {#if target}
-          {#snippet values(items: readonly string[])}
-            {#if items.length === 1}
-              <span class="criterion-value">{items[0] || "(empty value)"}</span>
-            {:else if items.length > 1}
-              <ul class="criterion-values">
-                {#each items as item, index (index)}
-                  <li class="criterion-value">{item || "(empty value)"}</li>
-                {/each}
-              </ul>
-            {/if}
-          {/snippet}
-          <dl>
-            {#each ruleCriteria(target, familyLabel) as criterion (criterion.label)}<dt
-              >
-                {criterion.label}
-              </dt>
-              <dd>
-                {#if criterion.kind === "values"}
-                  {@render values(criterion.values)}
-                {:else}
-                  <dl>
-                    {#each criterion.entries as [key, items] (key)}
-                      <dt class="criterion-value">{key}</dt>
-                      <dd>{@render values(items)}</dd>
-                    {/each}
-                  </dl>
-                {/if}
-              </dd>{/each}
-          </dl>{/if}
         {#if !rulePermission.ok}<p role={checking ? "status" : "alert"}>
             {rulePermission.reason}
           </p>{/if}
@@ -455,6 +424,37 @@
             }}
           />
         {/if}
+        <h3>Applied filters</h3>
+        {#if target}
+          {#snippet values(items: readonly string[])}
+            {#if items.length === 1}
+              <span class="criterion-value">{items[0] || "(empty value)"}</span>
+            {:else if items.length > 1}
+              <ul class="criterion-values">
+                {#each items as item, index (index)}
+                  <li class="criterion-value">{item || "(empty value)"}</li>
+                {/each}
+              </ul>
+            {/if}
+          {/snippet}
+          <dl>
+            {#each ruleCriteria(target, familyLabel) as criterion (criterion.label)}<dt
+              >
+                {criterion.label}
+              </dt>
+              <dd>
+                {#if criterion.kind === "values"}
+                  {@render values(criterion.values)}
+                {:else}
+                  <dl>
+                    {#each criterion.entries as [key, items] (key)}
+                      <dt class="criterion-value">{key}</dt>
+                      <dd>{@render values(items)}</dd>
+                    {/each}
+                  </dl>
+                {/if}
+              </dd>{/each}
+          </dl>{/if}
         {#if invalidated}<p role="alert">
             The applied query, readiness or session changed. Close this review
             and open Create Attachment Rule again. Restoring the old values does
@@ -473,8 +473,7 @@
           type="button"
           severity="brand"
           disabled={!canSubmit}
-          onclick={submit}
-          >{busy ? "Submitting…" : "Create enabled rule"}</Button
+          onclick={submit}>{busy ? "Submitting…" : "Create"}</Button
         ><Button type="button" disabled={busy} onclick={close}>Cancel</Button
         ></Modal.Content.Footer
       >

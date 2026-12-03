@@ -3839,10 +3839,17 @@ void test("attachment rule on a compatible zero-result applied query persists in
     const rule = bulkButton(target, "Create Attachment Rule…");
     rule.click();
     await settlePromises();
+    const review = target.querySelector("dialog.attachment-rule-review[open]");
+    assert.ok(review);
+    const note = review.querySelector("p strong");
+    assert.equal(note?.textContent, "Note:");
     assert.match(
-      target.querySelector("dialog.attachment-rule-review[open]")
-        ?.textContent ?? "",
-      /also matches future results/,
+      note.parentElement?.textContent ?? "",
+      /also matches\s+future results/,
+    );
+    assert.match(
+      review.textContent,
+      /Use issue reference[\s\S]*Applied filters/,
     );
     assert.match(
       target.querySelector(".issue-reference-help")?.textContent ?? "",
@@ -3853,7 +3860,7 @@ void test("attachment rule on a compatible zero-result applied query persists in
       "(empty stage)",
     );
     await chooseIssue42(target);
-    bulkButton(target, "Create enabled rule").click();
+    bulkButton(target, "Create").click();
     await settlePromises();
     const mutation = harness.requests.find(
       ({ options }) => options.method === "POST",
@@ -3923,7 +3930,7 @@ void test("attachment rule picker allows existing issues without issue creation 
     await chooseIssue42(target, "a search term");
     assert.doesNotMatch(target.textContent, /That issue reference isn’t valid/);
     await chooseIssue42(target);
-    assert.equal(bulkButton(target, "Create enabled rule").disabled, false);
+    assert.equal(bulkButton(target, "Create").disabled, false);
   } finally {
     await unmountFromDocument(component, target);
   }
@@ -4154,13 +4161,13 @@ void test("a rule retry retains its issue only until the review closes", async (
     assert.equal(review.querySelector("header button"), null);
     assert.doesNotMatch(review.textContent, /Refresh permissions/);
     await chooseIssue42(target, "https://github.com/proj/repo/issues/41");
-    bulkButton(target, "Create enabled rule").click();
+    bulkButton(target, "Create").click();
     await settlePromises();
     assert.match(target.textContent, /Known rule failure/);
     assert.match(target.textContent, /Issue #41 was created or found/);
     const checksBeforeRetry = harness.authChecks.length;
-    assert.equal(bulkButton(target, "Create enabled rule").disabled, false);
-    bulkButton(target, "Create enabled rule").click();
+    assert.equal(bulkButton(target, "Create").disabled, false);
+    bulkButton(target, "Create").click();
     await settlePromises();
     assert.equal(harness.authChecks.length, checksBeforeRetry + 1);
     assert.deepEqual(
@@ -4176,10 +4183,10 @@ void test("a rule retry retains its issue only until the review closes", async (
     await settlePromises();
     bulkButton(target, "Create Attachment Rule…").click();
     await settlePromises();
-    assert.equal(bulkButton(target, "Create enabled rule").disabled, true);
+    assert.equal(bulkButton(target, "Create").disabled, true);
     assert.doesNotMatch(target.textContent, /Issue #41 was created or found/);
     await chooseIssue42(target);
-    bulkButton(target, "Create enabled rule").click();
+    bulkButton(target, "Create").click();
     await settlePromises();
     const write = harness.requests
       .filter(({ options }) => options.method)
