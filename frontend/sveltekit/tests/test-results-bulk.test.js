@@ -591,7 +591,7 @@ void test("missing/invalid/conflicting execution context never sends result IDs 
     assert.equal(model.executionIds({ ...base, executions }).ok, false);
 });
 
-void test("query reruns intersect default guards without ID/criteria OR or pagination", () => {
+void test("query reruns use Flutter defaults without IDs or pagination", () => {
   const target = queryTarget("artefacts=one&page=2&page_size=50");
   assert.deepEqual(value(model.rerunPlan(target, "create")), {
     payload: {
@@ -603,14 +603,14 @@ void test("query reruns intersect default guards without ID/criteria OR or pagin
       },
     },
     silent: true,
-    scope: "query-intersection",
+    scope: "effective-query",
   });
   assert.deepEqual(value(model.rerunPlan(target, "delete")), {
     payload: {
       test_results_filters: { artefacts: ["one"], rerun_is_requested: true },
     },
     silent: true,
-    scope: "query-intersection",
+    scope: "effective-query",
   });
   assert.equal(
     "test_execution_ids" in value(model.rerunPlan(target, "create")).payload,
@@ -621,40 +621,36 @@ void test("query reruns intersect default guards without ID/criteria OR or pagin
   assert.ok(Object.isFrozen(priority.payload.test_results_filters?.artefacts));
 });
 
-void test("query rerun contradictions block, never override the applied archive/latest/request state", () => {
-  for (const input of [
-    "artefact_is_archived=true",
-    "execution_is_latest=false",
-    "rerun_is_requested=true",
-  ])
-    denied(model.rerunPlan(queryTarget(input), "create"), /contradicts/);
-  denied(
-    model.rerunPlan(queryTarget("rerun_is_requested=false"), "delete"),
-    /contradicts/,
-  );
-  denied(
-    model.rerunPlan(queryTarget("artefact_is_archived=true"), "delete", {
-      eligibleOnly: true,
-    }),
-    /contradicts/,
-  );
-  const target = queryTarget(
-    "artefact_is_archived=true&execution_is_latest=false",
-  );
-  assert.deepEqual(
-    value(model.rerunPlan(target, "create", { eligibleOnly: false })).payload,
-    {
-      test_results_filters: {
-        artefact_is_archived: true,
-        execution_is_latest: false,
-        rerun_is_requested: false,
-      },
-    },
-  );
-  assert.equal(model.rerunPlan(target, "delete").ok, true);
+void test("checked rerun options override conflicting Search values and unchecked options preserve them", () => {
+  for (const operation of /** @type {const} */ (["create", "delete"])) {
+    const target = queryTarget(
+      `artefacts=one&artefact_is_archived=true&execution_is_latest=false&rerun_is_requested=${operation === "create"}`,
+    );
+    for (const latest of [false, true]) {
+      for (const exclude of [false, true]) {
+        assert.deepEqual(
+          value(
+            model.rerunPlan(target, operation, {
+              onlyLatestExecutions: latest,
+              excludeArchivedArtefacts: exclude,
+            }),
+          ).payload.test_results_filters,
+          {
+            artefacts: ["one"],
+            artefact_is_archived: !exclude,
+            execution_is_latest: latest,
+            rerun_is_requested: operation === "delete",
+          },
+        );
+      }
+    }
+    assert.equal(target.kind, "query");
+    assert.equal(target.filters.execution_is_latest, false);
+    assert.equal(target.filters.artefact_is_archived, true);
+  }
 });
 
-void test("rerun latest and archive options are independent intersections with a legacy eligibleOnly fallback", () => {
+void test("rerun latest and archive options are independent with a legacy eligibleOnly fallback", () => {
   for (const operation of /** @type {const} */ (["create", "delete"])) {
     for (const latest of [false, true]) {
       for (const archived of [false, true]) {
@@ -702,20 +698,6 @@ void test("rerun latest and archive options are independent intersections with a
       rerun_is_requested: false,
     },
   );
-  denied(
-    model.rerunPlan(applied, "create", {
-      onlyLatestExecutions: true,
-      excludeArchivedArtefacts: false,
-    }),
-    /contradicts/,
-  );
-  denied(
-    model.rerunPlan(applied, "create", {
-      onlyLatestExecutions: false,
-      excludeArchivedArtefacts: true,
-    }),
-    /contradicts/,
-  );
 });
 
 void test("exact rerun guards cannot be combined with either independent eligibility option and bulk uses deduplicated execution IDs", () => {
@@ -735,7 +717,7 @@ void test("exact rerun guards cannot be combined with either independent eligibi
   ])
     denied(
       model.rerunPlan(target, "create", { explicitMode: "exact", ...option }),
-      /ORs execution IDs/,
+      /use exact execution groups/,
     );
   assert.equal(
     model.rerunIsBulk({
@@ -821,14 +803,14 @@ void test("explicit reruns require honest exact-group opt-in with no eligibility
   const target = value(
     model.freezeBulkTarget(selection.snapshot(), query, ready),
   );
-  denied(model.rerunPlan(target, "create"), /ORs execution IDs/);
-  denied(model.rerunPlan(target, "delete"), /ORs execution IDs/);
+  denied(model.rerunPlan(target, "create"), /use exact execution groups/);
+  denied(model.rerunPlan(target, "delete"), /use exact execution groups/);
   denied(
     model.rerunPlan(target, "create", {
       explicitMode: "exact",
       eligibleOnly: true,
     }),
-    /guarded explicit/,
+    /use exact execution groups/,
   );
   assert.deepEqual(
     value(model.rerunPlan(target, "create", { explicitMode: "exact" })),

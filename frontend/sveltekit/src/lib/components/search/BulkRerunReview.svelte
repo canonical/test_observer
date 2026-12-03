@@ -7,8 +7,10 @@
     Checkbox,
     Link,
     Modal,
+    Popover,
     TextInput,
   } from "@canonical/svelte-ds-app-launchpad";
+  import { HelpIcon } from "@canonical/svelte-icons";
   import { silentApi } from "$lib/api/client";
   import { userStore } from "$lib/stores/user.svelte";
   import {
@@ -85,6 +87,9 @@
   let authorizationVersion = 0;
   let reviewGeneration = 0;
   const currentUserId = $derived(userStore.current?.id ?? null);
+  const priorityValue = $derived(
+    /^-?\d+$/.test(priority) ? Number(priority) : NaN,
+  );
   const plan = $derived(
     target
       ? rerunPlan(target, operation, {
@@ -92,14 +97,28 @@
           excludeArchivedArtefacts:
             target.kind === "query" ? excludeArchived : false,
           explicitMode: exact ? "exact" : "guarded",
-          ...(operation === "create"
-            ? { priority: /^-?\d+$/.test(priority) ? Number(priority) : NaN }
-            : {}),
+          ...(operation === "create" ? { priority: priorityValue } : {}),
         })
       : null,
   );
   const ids = $derived(
     target?.kind === "explicit" ? executionIds(target) : null,
+  );
+  const overrides = $derived(
+    target?.kind === "query"
+      ? [
+          onlyLatest &&
+            target.filters.execution_is_latest === false &&
+            "Latest only replaces Older only",
+          excludeArchived &&
+            target.filters.artefact_is_archived === true &&
+            "Non-archived replaces Archived only",
+          target.filters.rerun_is_requested === (operation === "create") &&
+            (operation === "create"
+              ? "No rerun requested replaces Rerun requested"
+              : "Rerun requested replaces No rerun requested"),
+        ].filter(Boolean)
+      : [],
   );
   const permission = $derived(
     checking
@@ -394,6 +413,16 @@
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
+        const help = event.currentTarget.querySelector<HTMLElement>(
+          ".rerun-priority-help:popover-open",
+        );
+        if (help) {
+          help.hidePopover();
+          event.currentTarget
+            .querySelector<HTMLButtonElement>(".rerun-priority-help-trigger")
+            ?.focus();
+          return;
+        }
         close();
       }
     }}
@@ -408,19 +437,7 @@
         </h2>
       </Modal.Content.Header>
       <Modal.Content.Body class="bulk-rerun-body">
-        <p>
-          Rerun requests affect whole build, environment and test plan groups,
-          not individual results.
-        </p>
         {#if target?.kind === "explicit"}
-          <p>
-            <strong
-              >{target.resultIds.length} selected test results → {ids?.ok
-                ? ids.value.length
-                : "unknown"} unique executions</strong
-            >
-          </p>
-          {#if ids && !ids.ok}<p role="alert">{ids.reason}</p>{/if}
           <label class="option"
             ><Checkbox
               bind:checked={exact}
@@ -429,19 +446,11 @@
             />Use these exact execution groups</label
           >
           <p>
-            Exact selection can include older executions and archived artefacts. {operation ===
+            Latest and archive filters don’t apply to checked rows. {operation ===
             "create"
               ? "It can also update the priority of existing requests."
               : ""}
           </p>
-          <details>
-            <summary>Show scope details</summary>
-            <p>Result IDs: {target.resultIds.join(", ")}</p>
-            {#if ids?.ok}<p>Execution IDs: {ids.value.join(", ")}</p>{/if}
-            <p>
-              Use an all-matches selection to apply rerun eligibility filters.
-            </p>
-          </details>
         {:else if target?.kind === "query"}
           <label class="option"
             ><Checkbox
@@ -457,53 +466,15 @@
               disabled={busy || invalidated || terminal}
             />Exclude archived artefacts</label
           >
-          <p>
-            These options narrow the applied filters, not grid filters. {operation ===
-            "create"
-              ? "Only results without a rerun request qualify."
-              : "Only results with a rerun request qualify."}
-          </p>
-          {#if preview.error}<p role="alert">
-              {preview.error}
-            </p>{:else if plan?.ok && count === null && !terminal && !invalidated}<p
-              role="status"
-            >
-              Counting matching test results…
-            </p>{:else if count !== null}<p role="status">
-              Matches {count} test results now; request counts may differ.
-              {#if matchingResultsUrl}
-                <Link
-                  href={matchingResultsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onclick={inspectMatches}
-                  onauxclick={inspectMatches}
-                  >View matching results (opens in a new tab)</Link
-                >
-              {/if}
-            </p>{/if}
-          <details>
-            <summary>Show scope details</summary>
-            <h3>Applied filters</h3>
-            <dl>
-              {#each Object.entries(target.filters) as [name, value] (name)}<dt>
-                  {name}
-                </dt>
-                <dd>{JSON.stringify(value)}</dd>{/each}
-            </dl>
-            {#if plan?.ok}<h3>Effective filters</h3>
-              <dl>
-                {#each Object.entries(plan.value.payload.test_results_filters ?? {}) as [name, value] (name)}<dt
-                  >
-                    {name}
-                  </dt>
-                  <dd>{JSON.stringify(value)}</dd>{/each}
-              </dl>{/if}
-          </details>
+          {#each overrides as override (override)}
+            <p role="status">For this action, {override} from Search.</p>
+          {/each}
         {/if}
         {#if operation === "create"}
-          <label class="priority"
-            >Priority<TextInput
+          <label for={`${id}-priority`}>Rerun priority</label>
+          <div class="priority">
+            <TextInput
+              id={`${id}-priority`}
               type="text"
               inputmode="numeric"
               value={priority}
@@ -512,25 +483,44 @@
                 acknowledged = false;
               }}
               disabled={busy || invalidated || terminal}
-            /></label
-          >
-          <p>
-            Use a whole number from −1,000,000 to 1,000,000. Higher priorities
-            are listed first.
-          </p>
+            />
+            <Popover
+              class="rerun-priority-help"
+              positionTryFallbacks="flip-block, flip-inline, flip-inline flip-block"
+            >
+              {#snippet trigger(props, expanded)}
+                <Button
+                  {...props}
+                  class="rerun-priority-help-trigger"
+                  type="button"
+                  density="dense"
+                  aria-label="About rerun priority"
+                  aria-expanded={expanded}
+                  aria-describedby={expanded
+                    ? `${id}-priority-help`
+                    : undefined}
+                >
+                  {#snippet iconLeft()}<HelpIcon />{/snippet}
+                </Button>
+              {/snippet}
+              <p id={`${id}-priority-help`}>
+                Higher-priority reruns appear first in the queue. Priority is an
+                ordering hint; your scheduler may not honor it. Use a whole
+                number from −1,000,000 to 1,000,000 (default 0).
+              </p>
+            </Popover>
+          </div>
         {/if}
-        {#if plan && !plan.ok}<p role="alert">{plan.reason}</p>{/if}
+        {#if ids && !ids.ok}<p role="alert">{ids.reason}</p>
+        {:else if plan && !plan.ok && (target?.kind !== "explicit" || exact || (operation === "create" && !(Math.abs(priorityValue) <= 1_000_000)))}<p
+            role="alert"
+          >
+            {plan.reason}
+          </p>{/if}
         {#if !permission.ok}<p role={checking ? "status" : "alert"}>
             {permission.reason}
           </p>{/if}
         {#if !userStore.current && !checking}<Link href={loginUrl}>Log in</Link
-          >{/if}
-        {#if count !== null && count > 50}<label class="option acknowledgment"
-            ><Checkbox
-              bind:checked={acknowledged}
-              disabled={busy || invalidated || terminal}
-            />I have reviewed the scope of {count} test results and want to {operation}
-            rerun requests for their groups.</label
           >{/if}
         {#if invalidated}<p role="alert">
             The selection, applied query or session changed. Close this review
@@ -543,6 +533,61 @@
             Submitting… Closing is disabled while the request is in flight.
             Leaving the page cannot undo a dispatched request.
           </p>{/if}
+        <div class="rerun-scope">
+          {#if target?.kind === "explicit" && ids?.ok}
+            <p>
+              <strong
+                >{target.resultIds.length.toLocaleString()} selected test {target
+                  .resultIds.length === 1
+                  ? "result"
+                  : "results"}
+                → {ids.value.length.toLocaleString()} unique {ids.value
+                  .length === 1
+                  ? "execution"
+                  : "executions"}</strong
+              >
+            </p>
+          {:else if target?.kind === "query"}
+            {#if preview.error}<p role="alert">{preview.error}</p>
+            {:else if plan?.ok && count === null && !terminal && !invalidated}<p
+                role="status"
+              >
+                Counting eligible results…
+              </p>
+            {:else if count !== null}
+              <p role="status">
+                <strong
+                  >{target.count.toLocaleString()} Search results → {count.toLocaleString()}
+                  eligible results</strong
+                >
+              </p>
+              <p>
+                {operation === "create"
+                  ? "Only groups without a rerun request qualify."
+                  : "Only groups with a rerun request qualify."}
+                {#if matchingResultsUrl}<Link
+                    href={matchingResultsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onclick={inspectMatches}
+                    onauxclick={inspectMatches}
+                    >View matching results (opens in a new tab)</Link
+                  >{/if}
+              </p>
+            {/if}
+          {/if}
+          <p>
+            Rerun requests are grouped by artefact build, environment and test
+            plan.
+          </p>
+          {#if count !== null && count > 50}<label class="option acknowledgment"
+              ><Checkbox
+                bind:checked={acknowledged}
+                disabled={busy || invalidated || terminal}
+              />I confirm I’m {operation === "create" ? "creating" : "deleting"} rerun
+              requests for these results.</label
+            >{/if}
+        </div>
       </Modal.Content.Body>
       <Modal.Content.Footer>
         <Button
@@ -609,17 +654,8 @@
     font-size: 1.25rem;
     margin: 0;
   }
-  h3 {
-    font-size: 1rem;
-  }
-  summary {
-    cursor: pointer;
-  }
-  dt {
-    font-weight: 550;
-  }
-  dd {
-    margin: 0 0 var(--lp-dimension-spacing-block-xs);
+  .rerun-scope {
+    margin-block-start: 1rem;
   }
   .option {
     display: flex;
@@ -629,8 +665,18 @@
   }
   .priority {
     display: flex;
-    flex-direction: column;
-    gap: var(--lp-dimension-spacing-block-xs);
+    align-items: center;
+    gap: 0.5rem;
     max-width: 15rem;
+  }
+  :global(.ds.popover.rerun-priority-help) {
+    max-width: min(24rem, calc(100vw - 2rem));
+    padding: 0.75rem;
+    overflow-wrap: anywhere;
+    color: var(--lp-color-text-default);
+    background: var(--lp-color-background-default);
+    border: 1px solid var(--lp-color-border-default);
+    border-radius: 0.25rem;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
   }
 </style>

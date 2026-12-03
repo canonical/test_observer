@@ -253,12 +253,12 @@ export interface RerunPlan {
   readonly payload: RerunPayload;
   /** Required on POST for filter criteria; safe for explicit IDs as well. */
   readonly silent: true;
-  readonly scope: "query-intersection" | "exact-execution-groups";
+  readonly scope: "effective-query" | "exact-execution-groups";
 }
 
 /** The server creates/deletes REQUEST GROUPS keyed by (test_plan_id,
  * artefact_build_id, environment_id), not one request per result/execution.
- * These guards can be intersected with a query only, not with execution IDs. */
+ * Filters can modify a query, but cannot narrow an explicit list of IDs. */
 export function rerunPlan(
   target: BulkTarget,
   operation: "create" | "delete",
@@ -283,7 +283,7 @@ export function rerunPlan(
       options.excludeArchivedArtefacts === true
     )
       return blocked(
-        "The server ORs execution IDs and filters, so guarded explicit reruns cannot be expressed. Choose an all-matches query, or explicitly choose exact execution groups without eligibility/request-state guards.",
+        "To act only on the selected executions, use exact execution groups. To apply rerun filters, use Select all matches instead.",
       );
     const ids = executionIds(target);
     return ids.ok
@@ -310,17 +310,12 @@ export function rerunPlan(
       ? { artefact_is_archived: false }
       : {}),
   };
-  for (const [key, value] of Object.entries(guards)) {
-    const existing = filters[key as keyof typeof guards];
-    if (existing !== undefined && existing !== value)
-      return blocked(
-        `No eligible matches: applied ${key}=${String(existing)} contradicts required ${String(value)}. Change the query or options; its constraints will not be overridden.`,
-      );
-  }
+  // Match Flutter: checked options replace their Search values. Unchecked
+  // options preserve them; the operation always sets rerun request status.
   return allowed({
     payload: { test_results_filters: { ...filters, ...guards }, ...priority },
     silent: true as const,
-    scope: "query-intersection" as const,
+    scope: "effective-query" as const,
   });
 }
 

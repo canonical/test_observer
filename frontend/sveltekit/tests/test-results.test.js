@@ -4076,6 +4076,14 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
       assert.ok(!review.querySelector("header button"));
       assert.equal(bulkButton(target, "Cancel").disabled, false);
       assert.doesNotMatch(review.textContent, /Refresh permissions/);
+      assert.match(
+        review.querySelector(".rerun-scope")?.textContent ?? "",
+        /2 selected test results\s+→\s+1 unique execution/,
+      );
+      assert.equal(
+        Boolean(review.querySelector('[aria-label="About rerun priority"]')),
+        operation === "Create",
+      );
       const submit = bulkButton(target, `${operation} rerun requests`);
       assert.equal(submit.disabled, true);
       const exact = [...target.querySelectorAll("dialog[open] label")].find(
@@ -4115,6 +4123,89 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
     }
   });
 }
+
+void test("all-matches rerun uses the same Flutter overrides for preview, link and submission", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  const url =
+    "http://localhost/test-results?page_size=25&artefacts=one&execution_is_latest=false&artefact_is_archived=true&rerun_is_requested=true";
+  harness.resetSearchUrl(url);
+  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+    admin: true,
+  });
+  harness.setHandler((path) => {
+    if (path.startsWith("test-results?")) return Promise.resolve({ count: 10 });
+    if (path.startsWith("test-executions/reruns")) return Promise.resolve(null);
+    return Promise.resolve(
+      makePage(makeRows(30, 25, 0), { limit: 25, count: 30 }),
+    );
+  });
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    clickButton(target, '[aria-label="Select all rows"]');
+    await settlePromises();
+    bulkButton(target, "Select all 30 matches").click();
+    await settlePromises();
+    await openBulkMenu(target);
+    bulkButton(target, "Create Rerun Requests…").click();
+    await settlePromises();
+    const review = target.querySelector("dialog.bulk-rerun-review[open]");
+    assert.ok(review);
+    assert.match(review.textContent, /Latest only replaces Older only/);
+    assert.match(
+      review.textContent,
+      /No rerun requested replaces Rerun requested/,
+    );
+    const latest = [...review.querySelectorAll("label")].find((label) =>
+      label.textContent.includes("Only latest test executions"),
+    );
+    assert.ok(latest);
+    clickButton(latest, 'input[type="checkbox"]');
+    await settlePromises();
+    assert.doesNotMatch(review.textContent, /Latest only replaces Older only/);
+    assert.match(
+      review.querySelector(".rerun-scope")?.textContent ?? "",
+      /30 Search results\s+→ 10\s+eligible results/,
+    );
+    const preview = harness.requests
+      .filter(({ path }) => path.startsWith("test-results?"))
+      .at(-1);
+    assert.ok(preview);
+    const link = review.querySelector(".rerun-scope a")?.getAttribute("href");
+    assert.ok(link);
+    for (const [field, expected] of [
+      ["execution_is_latest", "false"],
+      ["artefact_is_archived", "false"],
+      ["rerun_is_requested", "false"],
+    ]) {
+      assert.equal(
+        new URL(preview.path, url).searchParams.get(field),
+        expected,
+      );
+      assert.equal(new URL(link, url).searchParams.get(field), expected);
+    }
+    bulkButton(target, "Create rerun requests").click();
+    await settlePromises();
+    const mutation = harness.requests.find(
+      ({ options }) => options.method === "POST",
+    );
+    assert.ok(mutation?.options.body);
+    assert.deepEqual(JSON.parse(mutation.options.body), {
+      test_results_filters: {
+        artefacts: ["one"],
+        execution_is_latest: false,
+        artefact_is_archived: false,
+        rerun_is_requested: false,
+      },
+      priority: 0,
+    });
+    assert.equal(harness.currentSearchUrl(), url);
+  } finally {
+    await unmountFromDocument(component, target);
+  }
+});
 
 void test("a review permanently revokes on an observed page change, and Escape restores focus", async () => {
   assert.ok(harness);

@@ -151,7 +151,7 @@
           ? lookup.reason
           : "",
   );
-  function rerunDisabledReason(action: RerunOperation) {
+  function rerunDisabledReason() {
     if (!capability.ok) return capability.reason;
     if (checking) return "Checking permissions…";
     if (capability.value.kind === "explicit") {
@@ -166,17 +166,9 @@
           ? "Checking permissions…"
           : "Could not verify permissions. Reload the page and try again.")
       );
-    if (capability.value.kind === "query") {
-      const requested = capability.value.filters.rerun_is_requested;
-      if (requested !== undefined && requested !== (action === "delete"))
-        return action === "delete"
-          ? "The applied query only matches results without a rerun request."
-          : "The applied query only matches results with a rerun request.";
-    }
     return "";
   }
-  const createRerunReason = $derived(rerunDisabledReason("create"));
-  const deleteRerunReason = $derived(rerunDisabledReason("delete"));
+  const rerunReason = $derived(rerunDisabledReason());
   const canSubmit = $derived(
     open &&
       !busy &&
@@ -281,7 +273,7 @@
       rerunOpen ||
       busy ||
       rerunBusy ||
-      rerunDisabledReason(action)
+      rerunDisabledReason()
     )
       return;
     beforeOpen();
@@ -524,27 +516,23 @@
     type="button"
     role="menuitem"
     density="dense"
-    disabled={Boolean(createRerunReason)}
-    aria-describedby={createRerunReason
-      ? `${id}-create-rerun-reason`
-      : undefined}
+    disabled={Boolean(rerunReason)}
+    aria-describedby={rerunReason ? `${id}-create-rerun-reason` : undefined}
     onclick={() => startRerun("create")}>Create Rerun Requests…</Button
   >
-  {#if createRerunReason}<p id={`${id}-create-rerun-reason`} role="status">
-      {createRerunReason}
+  {#if rerunReason}<p id={`${id}-create-rerun-reason`} role="status">
+      {rerunReason}
     </p>{/if}
   <Button
     type="button"
     role="menuitem"
     density="dense"
-    disabled={Boolean(deleteRerunReason)}
-    aria-describedby={deleteRerunReason
-      ? `${id}-delete-rerun-reason`
-      : undefined}
+    disabled={Boolean(rerunReason)}
+    aria-describedby={rerunReason ? `${id}-delete-rerun-reason` : undefined}
     onclick={() => startRerun("delete")}>Delete Rerun Requests…</Button
   >
-  {#if deleteRerunReason}<p id={`${id}-delete-rerun-reason`} role="status">
-      {deleteRerunReason}
+  {#if rerunReason}<p id={`${id}-delete-rerun-reason`} role="status">
+      {rerunReason}
     </p>{/if}
 </Popover>
 <BulkRerunReview
