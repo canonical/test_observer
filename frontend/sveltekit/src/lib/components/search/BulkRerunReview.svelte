@@ -406,13 +406,6 @@
         <h2 id={`${id}-title`}>
           {operation === "create" ? "Create" : "Delete"} Rerun Requests
         </h2>
-        <Button
-          type="button"
-          density="dense"
-          aria-label="Close rerun review"
-          disabled={busy}
-          onclick={close}>Close</Button
-        >
       </Modal.Content.Header>
       <Modal.Content.Body class="bulk-rerun-body">
         <p>

@@ -3782,6 +3782,8 @@ void test("attach sends cross-page result IDs and refreshes the current page wit
     await settlePromises();
     const review = target.querySelector("dialog.bulk-issue-review[open]");
     assert.ok(review);
+    assert.ok(!review.querySelector("header button"));
+    assert.equal(bulkButton(target, "Cancel").disabled, false);
     assert.match(
       review.textContent.replace(/\s+/g, " "),
       /Attach the issue to the 2 selected test results\./,
@@ -3993,6 +3995,8 @@ void test("detach all matches keeps false, newer predicates and raw metadata in 
     await settlePromises();
     const review = target.querySelector("dialog.bulk-issue-review[open]");
     assert.ok(review);
+    assert.ok(!review.querySelector("header button"));
+    assert.equal(bulkButton(target, "Cancel").disabled, false);
     assert.match(
       review.textContent.replace(/\s+/g, " "),
       /Detach the issue from all 29 test results matching the applied filters\./,
@@ -4058,11 +4062,11 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
       await openBulkMenu(target);
       bulkButton(target, `${operation} Rerun Requests…`).click();
       await settlePromises();
-      assert.doesNotMatch(
-        target.querySelector("dialog.bulk-rerun-review[open]")?.textContent ??
-          "",
-        /Refresh permissions/,
-      );
+      const review = target.querySelector("dialog.bulk-rerun-review[open]");
+      assert.ok(review);
+      assert.ok(!review.querySelector("header button"));
+      assert.equal(bulkButton(target, "Cancel").disabled, false);
+      assert.doesNotMatch(review.textContent, /Refresh permissions/);
       const submit = bulkButton(target, `${operation} rerun requests`);
       assert.equal(submit.disabled, true);
       const exact = [...target.querySelectorAll("dialog[open] label")].find(

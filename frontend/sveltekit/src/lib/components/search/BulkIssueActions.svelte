@@ -588,18 +588,11 @@
     }}
   >
     <Modal.Content class="bulk-issue-content">
-      <Modal.Content.Header
-        ><h2 id={`${id}-title`}>
+      <Modal.Content.Header>
+        <h2 id={`${id}-title`}>
           {operation === "attach" ? "Attach Issue" : "Detach Issue"}
         </h2>
-        <Button
-          type="button"
-          density="dense"
-          aria-label="Close issue review"
-          disabled={busy}
-          onclick={close}>Close</Button
-        ></Modal.Content.Header
-      >
+      </Modal.Content.Header>
       <Modal.Content.Body class="bulk-issue-body">
         {#if target}
           <p class="issue-scope">
