@@ -366,7 +366,7 @@
         <h2 id={`${id}-title`}>Create Attachment Rule</h2>
       </Modal.Content.Header>
       <Modal.Content.Body class="attachment-rule-body">
-        <p>
+        <p class="rule-note">
           <strong>Note:</strong> This rule uses the applied filters and also matches
           future results. Row selection and grid filters don’t limit it.
         </p>
@@ -541,8 +541,12 @@
     font-size: 1.25rem;
     margin: 0;
   }
+  .rule-note {
+    margin-block-end: 1rem;
+  }
   h3 {
     font-size: 1rem;
+    margin-block: 1rem 0.5rem;
   }
   dt {
     font-weight: 550;
