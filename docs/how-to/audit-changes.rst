@@ -12,21 +12,6 @@ made, for example during a retrospective audit or an investigation.
 You can browse the changelogs in the Test Observer dashboard or query them with
 the REST API.
 
-Before you begin
-================
-
-Sign in to Test Observer, or use an API key for an application. The changelogs
-are only visible to users and applications with the required permissions:
-
-* ``view_artefact`` to view an artefact's changelog.
-* ``view_environment_review`` to view an environment review's changelog.
-
-For how users and applications get permissions, see :doc:`Understanding Test
-Observer Authentication <../explanation/authentication-and-authorization>`.
-For instructions on using the Swagger UI or making requests with ``curl``, see
-:doc:`Access the Test Observer API <access-rest-api>`, and for API keys, see
-:doc:`How to Authenticate with Test Observer <authenticate>`.
-
 View an artefact's changelog
 ============================
 
