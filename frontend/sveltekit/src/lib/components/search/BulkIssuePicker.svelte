@@ -1,5 +1,19 @@
 <!-- SPDX-FileCopyrightText: Copyright 2026 Canonical Ltd. -->
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
+<script module lang="ts">
+  export function dismissIssueReferenceHelp(dialog: HTMLDialogElement) {
+    const help = dialog.querySelector<HTMLElement>(
+      ".issue-reference-help:popover-open",
+    );
+    if (!help) return false;
+    help.hidePopover();
+    dialog
+      .querySelector<HTMLButtonElement>(".issue-reference-help-trigger")
+      ?.focus();
+    return true;
+  }
+</script>
+
 <script lang="ts">
   import {
     Button,
@@ -30,7 +44,6 @@
     origin: string;
     base: string;
     allowed: () => Capability<true>;
-    /** Attachment-rule picker uses compact, permission-aware reference help. */
     canCreateIssue?: () => boolean;
     onchoose: (choice: IssueChoice) => void;
   } = $props();
@@ -41,19 +54,15 @@
   let error = $state("");
   let resolving = $state(false);
   let retry = $state(0);
-  const compact = $derived(canCreateIssue !== undefined);
   const externalAllowed = $derived(
-    canCreateIssue?.() ?? operation === "attach",
+    operation === "detach" || canCreateIssue?.() === true,
   );
   const reference = $derived(parseIssueReference(query, origin, base));
   const referenceLike = $derived(
     /^(?:[a-z][\w+.-]*:\/\/|https?:|\/|#?\d+$)/i.test(query.trim()),
   );
   const externalBlocked = $derived(
-    compact &&
-      !externalAllowed &&
-      reference.ok &&
-      reference.value.kind === "external",
+    !externalAllowed && reference.ok && reference.value.kind === "external",
   );
   $effect(() => {
     const text = query.trim();
@@ -68,10 +77,7 @@
     options = [];
     error = "";
     resolving = false;
-    status =
-      !compact && text.length < 2
-        ? "Type at least 2 characters for suggestions, or enter an issue ID/link."
-        : "";
+    status = "";
     const timer =
       permission.ok && text.length >= 2 && !/^https?:|^\//i.test(text)
         ? setTimeout(() => {
@@ -80,13 +86,7 @@
               (items) => {
                 if (!current()) return;
                 options = items;
-                status = compact
-                  ? items.length
-                    ? ""
-                    : "No matching issues."
-                  : items.length
-                    ? "Choose one existing issue (up to 10 suggestions)."
-                    : "No suggestions. Enter an internal ID or supported issue URL.";
+                status = items.length ? "" : "No matching issues.";
               },
               (cause: unknown) => {
                 if (current())
@@ -167,7 +167,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div id={`${id}-picker`} onkeydown={keyboard}>
-  <label for={id}>{compact ? "Issue" : "Find issue or enter ID / URL"}</label>
+  <label for={id}>Issue</label>
   <TextInput
     {id}
     name="bulk-issue"
@@ -177,16 +177,9 @@
     aria-describedby={`${id}-hint`}
   />
   <p id={`${id}-hint`}>
-    {#if compact}
-      {externalAllowed
-        ? "Search for an issue or paste an issue link."
-        : "Search for an existing issue or enter its Test Observer ID."}
-    {:else}
-      Select one existing issue. Internal links must belong to this site. {operation ===
-      "attach"
-        ? "A supported tracker URL can create or find an issue only when you submit; this needs change_issue permission."
-        : "External URLs must resolve to one exact existing issue. Detach never creates issues."}
-    {/if}
+    {externalAllowed
+      ? "Search for an issue or paste an issue link."
+      : "Search for an existing issue or enter its Test Observer ID."}
   </p>
   <p role="status">{status}</p>
   <ul class="issue-options" aria-label="Issue suggestions">
@@ -207,58 +200,54 @@
       onclick={useReference}
       >{resolving ? "Resolving issue…" : "Use issue reference"}</Button
     >
-    {#if compact}
-      <Popover
-        class="issue-reference-help"
-        positionTryFallbacks="flip-block, flip-inline, flip-inline flip-block"
-      >
-        {#snippet trigger(props, expanded)}
-          <Button
-            {...props}
-            class="issue-reference-help-trigger"
-            type="button"
-            density="dense"
-            aria-label="Accepted issue references"
-            aria-expanded={expanded}
-            aria-describedby={expanded ? `${id}-formats` : undefined}
-            >{#snippet iconLeft()}<HelpIcon />{/snippet}</Button
-          >
-        {/snippet}
-        <div id={`${id}-formats`}>
+    <Popover
+      class="issue-reference-help"
+      positionTryFallbacks="flip-block, flip-inline, flip-inline flip-block"
+    >
+      {#snippet trigger(props, expanded)}
+        <Button
+          {...props}
+          class="issue-reference-help-trigger"
+          type="button"
+          density="dense"
+          aria-label="Accepted issue references"
+          aria-expanded={expanded}
+          aria-describedby={expanded ? `${id}-formats` : undefined}
+          >{#snippet iconLeft()}<HelpIcon />{/snippet}</Button
+        >
+      {/snippet}
+      <div id={`${id}-formats`}>
+        <p>
+          Use a Test Observer ID like <code>#42</code> or a link from this site
+          like <code>{base}/issues/42</code>.
+        </p>
+        {#if externalAllowed}
           <p>
-            Use a Test Observer ID like <code>#42</code> or a link from this
-            site like <code>{base}/issues/42</code>.
+            {operation === "detach"
+              ? "A tracker link must match an existing Test Observer issue:"
+              : "You can also paste a tracker issue link:"}
           </p>
-          {#if externalAllowed}
-            <p>You can also paste a tracker issue link:</p>
-            <ul class="tracker-examples">
-              <li>
-                GitHub: <code>https://github.com/org/repo/issues/42</code>
-              </li>
-              <li>
-                Jira: <code>https://warthogs.atlassian.net/browse/ABC-42</code>
-              </li>
-              <li>
-                Launchpad: <code
-                  >https://bugs.launchpad.net/project/+bug/42</code
-                >
-              </li>
-            </ul>
-          {/if}
-        </div>
-      </Popover>
-    {/if}
+          <ul class="tracker-examples">
+            <li>
+              GitHub: <code>https://github.com/org/repo/issues/42</code>
+            </li>
+            <li>
+              Jira: <code>https://warthogs.atlassian.net/browse/ABC-42</code>
+            </li>
+            <li>
+              Launchpad: <code>https://bugs.launchpad.net/project/+bug/42</code>
+            </li>
+          </ul>
+        {/if}
+      </div>
+    </Popover>
   </div>
-  {#if compact && externalBlocked}
+  {#if externalBlocked}
     <p>
       Choose an existing issue instead. You can’t add issues from tracker links.
     </p>
-  {:else if query && !reference.ok && (!compact || referenceLike)}
-    <p>
-      {compact
-        ? "That issue reference isn’t valid. See the accepted formats."
-        : reference.reason}
-    </p>
+  {:else if query && !reference.ok && referenceLike}
+    <p>That issue reference isn’t valid. See the accepted formats.</p>
   {/if}
   {#if error}<p role="alert">{error}</p>
     <Button type="button" density="dense" onclick={() => retry++}

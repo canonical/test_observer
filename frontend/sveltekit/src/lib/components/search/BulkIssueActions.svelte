@@ -33,7 +33,9 @@
     type IssueReviewStatus,
     type PickedIssue,
   } from "$lib/testResultsIssues";
-  import BulkIssuePicker from "./BulkIssuePicker.svelte";
+  import BulkIssuePicker, {
+    dismissIssueReferenceHelp,
+  } from "./BulkIssuePicker.svelte";
   import BulkRerunReview from "./BulkRerunReview.svelte";
   import { rerunIsBulk, type RerunOperation } from "$lib/testResultsReruns";
 
@@ -577,6 +579,7 @@
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
+        if (dismissIssueReferenceHelp(event.currentTarget)) return;
         close();
       }
     }}
@@ -599,27 +602,20 @@
       >
       <Modal.Content.Body class="bulk-issue-body">
         {#if target}
-          <p>
-            {target.kind === "query"
-              ? `All ${count} test results matching the applied filters`
-              : `${count} selected test results`}
+          <p class="issue-scope">
+            {operation === "attach"
+              ? "Attach the issue to"
+              : "Detach the issue from"}
+            {target.kind === "query" ? "all" : "the"}
+            {count}
+            {target.kind === "explicit" ? "selected" : ""}
+            {count === 1 ? "test result" : "test results"}{target.kind ===
+            "query"
+              ? " matching the applied filters"
+              : ""}.
+            {#if target.kind === "query"}Grid filters don’t apply, and the count
+              may change.{/if}
           </p>
-          {#if target.kind === "query"}<p>
-              Grid filters don’t limit this action. The match count may change
-              before you submit.
-            </p>{/if}
-          <details>
-            <summary>Show scope details</summary>
-            {#if target.kind === "explicit"}<p>
-                Result IDs: {target.resultIds.join(", ")}
-              </p>{:else}<dl>
-                {#each Object.entries(target.filters) as [name, value] (name)}<dt
-                  >
-                    {name}
-                  </dt>
-                  <dd>{JSON.stringify(value)}</dd>{/each}
-              </dl>{/if}
-          </details>
         {/if}
         {#if checking}<p role="status">
             Checking permissions…
@@ -643,9 +639,8 @@
               (choice?.kind === "existing" ? choice.issue.label : choice?.url)}
           </p>
           {#if choice?.kind === "external" && !retainedIssue}<p>
-              Submitting first creates or finds the issue through the existing
-              issue API, then attaches it. These are separate operations, not an
-              atomic transaction.
+              This will find or create the issue in Test Observer, then attach
+              it.
             </p>
             {#if !creation.ok}<p role="alert">{creation.reason}</p>{/if}{/if}
           {#if !retainedIssue && !busy && !invalid && status !== "unknown"}<Button
@@ -663,6 +658,7 @@
             {origin}
             {base}
             allowed={lookupPermission}
+            canCreateIssue={() => creation.ok}
             onchoose={async (value) => {
               choice = value;
               message = "";
@@ -777,14 +773,8 @@
     font-size: 1.25rem;
     margin: 0;
   }
-  summary {
-    cursor: pointer;
-  }
-  dt {
-    font-weight: 550;
-  }
-  dd {
-    margin: 0 0 0.5rem;
+  .issue-scope {
+    margin-block-end: 1rem;
   }
   .acknowledgment {
     display: flex;

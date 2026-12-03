@@ -28,7 +28,9 @@
     createdRule,
     ruleCriteria,
   } from "$lib/testResultsAttachmentRules";
-  import BulkIssuePicker from "./BulkIssuePicker.svelte";
+  import BulkIssuePicker, {
+    dismissIssueReferenceHelp,
+  } from "./BulkIssuePicker.svelte";
 
   let {
     scope,
@@ -344,16 +346,7 @@
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        const help = event.currentTarget.querySelector<HTMLElement>(
-          ".issue-reference-help:popover-open",
-        );
-        if (help) {
-          help.hidePopover();
-          event.currentTarget
-            .querySelector<HTMLButtonElement>(".issue-reference-help-trigger")
-            ?.focus();
-          return;
-        }
+        if (dismissIssueReferenceHelp(event.currentTarget)) return;
         close();
       }
     }}

@@ -3749,7 +3749,11 @@ void test("attach sends cross-page result IDs and refreshes the current page wit
     "http://localhost/test-results?page_size=25&artefacts=one",
   );
   harness.setAuthHandler(() => Promise.resolve("authenticated"), {
-    admin: true,
+    permissions: [
+      "view_issue",
+      "change_issue_attachment",
+      "change_issue_attachment_bulk",
+    ],
   });
   harness.setHandler((path) => {
     if (path === "issues/42")
@@ -3773,17 +3777,25 @@ void test("attach sends cross-page result IDs and refreshes the current page wit
     const grid = target.querySelector(".sv-grid-root");
     const applied = harness.currentSearchUrl();
     await openBulkMenu(target);
-    assert.equal(target.querySelector(".bulk-actions-menu p"), null);
+    assert.equal(bulkButton(target, "Attach Issue…").disabled, false);
     bulkButton(target, "Attach Issue…").click();
     await settlePromises();
     const review = target.querySelector("dialog.bulk-issue-review[open]");
-    assert.match(review?.textContent ?? "", /2 selected test results/);
-    assert.doesNotMatch(review?.textContent ?? "", /Refresh permissions/);
-    const scope = review?.querySelector("details");
-    assert.ok(scope);
-    assert.ok(scope.querySelector("summary"));
-    assert.equal(scope.hasAttribute("open"), false);
-    assert.match(scope.textContent, /Result IDs: 3, 28/);
+    assert.ok(review);
+    assert.match(
+      review.textContent.replace(/\s+/g, " "),
+      /Attach the issue to the 2 selected test results\./,
+    );
+    assert.doesNotMatch(
+      review.textContent,
+      /Refresh permissions|Result IDs|Show scope details/,
+    );
+    const help = review.querySelector(".issue-reference-help");
+    assert.ok(help);
+    assert.match(help.textContent, /#42/);
+    assert.doesNotMatch(help.textContent, /GitHub/);
+    await chooseIssue42(target, "https://github.com/org/repo/issues/42");
+    assert.equal(bulkButton(target, "Use issue reference").disabled, true);
     await chooseIssue42(target);
     bulkButton(target, "Attach issue").click();
     await settlePromises();
@@ -3949,10 +3961,21 @@ void test("detach all matches keeps false, newer predicates and raw metadata in 
   );
   harness.resetSearchUrl(url.href);
   harness.setAuthHandler(() => Promise.resolve("authenticated"), {
-    admin: true,
+    permissions: [
+      "view_issue",
+      "change_issue_attachment",
+      "change_issue_attachment_bulk",
+    ],
   });
   harness.setHandler((path) => {
-    if (path === "issues/42") return Promise.resolve({ id: 42 });
+    if (path.startsWith("issues?")) {
+      const url = "https://github.com/org/repo/issues/42";
+      const issues =
+        new URL(path, "http://localhost").searchParams.get("q") === url
+          ? [{ id: 42, url }]
+          : [];
+      return Promise.resolve({ issues, count: issues.length });
+    }
     if (path === "issues/42/detach") return Promise.resolve(null);
     return Promise.resolve(
       makePage(makeRows(29, 25, 0), { limit: 25, count: 29 }),
@@ -3968,17 +3991,34 @@ void test("detach all matches keeps false, newer predicates and raw metadata in 
     await openBulkMenu(target);
     bulkButton(target, "Detach Issue…").click();
     await settlePromises();
-    assert.doesNotMatch(
-      target.querySelector("dialog.bulk-issue-review[open]")?.textContent ?? "",
-      /Refresh permissions/,
+    const review = target.querySelector("dialog.bulk-issue-review[open]");
+    assert.ok(review);
+    assert.match(
+      review.textContent.replace(/\s+/g, " "),
+      /Detach the issue from all 29 test results matching the applied filters\./,
     );
-    await chooseIssue42(target);
+    assert.doesNotMatch(
+      review.textContent,
+      /Refresh permissions|Show scope details/,
+    );
+    assert.match(
+      review.querySelector(".issue-reference-help")?.textContent ?? "",
+      /must match an existing Test Observer issue/,
+    );
+    await chooseIssue42(target, "https://github.com/org/repo/issues/404");
+    assert.match(review.textContent, /No exact existing issue/);
+    assert.equal(bulkButton(target, "Detach issue").disabled, true);
+    await chooseIssue42(target, "https://github.com/org/repo/issues/42");
     bulkButton(target, "Detach issue").click();
     await settlePromises();
     const mutation = harness.requests.find(
       ({ options }) => options.method === "POST",
     );
     assert.equal(mutation?.path, "issues/42/detach");
+    assert.equal(
+      harness.requests.some(({ options }) => options.method === "PUT"),
+      false,
+    );
     assert.ok(mutation.options.body);
     assert.deepEqual(JSON.parse(mutation.options.body), {
       test_results_filters: {
