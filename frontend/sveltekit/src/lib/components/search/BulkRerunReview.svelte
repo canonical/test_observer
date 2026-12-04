@@ -12,6 +12,7 @@
   } from "@canonical/svelte-ds-app-launchpad";
   import { HelpIcon } from "@canonical/svelte-icons";
   import { FetchError, silentApi } from "$lib/api/client";
+  import ErrorModal from "$lib/components/ErrorModal.svelte";
   import { userStore } from "$lib/stores/user.svelte";
   import {
     executionIds,
@@ -78,6 +79,9 @@
     error: string;
   }>({ key: "", count: null, error: "" });
   let message = $state("");
+  let permissionError = $state("");
+  let submitButton = $state<HTMLButtonElement>();
+  let cancelButton = $state<HTMLButtonElement>();
   let terminal = $state(false);
   let invalidated = $state(false);
   let openedKey = $state("");
@@ -156,6 +160,7 @@
   const canSubmit = $derived(
     open &&
       !busy &&
+      !permissionError &&
       !checking &&
       !invalidated &&
       !terminal &&
@@ -326,12 +331,13 @@
     invalidated = false;
     terminal = false;
     message = "";
+    permissionError = "";
     open = true;
     onreview(true);
     await refreshPermissions();
   }
   function close() {
-    if (busy) return;
+    if (busy || permissionError) return;
     open = false;
     ++reviewGeneration;
     authController?.abort();
@@ -390,13 +396,16 @@
       // Parsing an HTTP error body is asynchronous too. An obsolete issue or
       // session must not receive the old request's message or completion.
       if (generation !== reviewGeneration || !currentScope()) return;
+      if (sent && cause instanceof FetchError && cause.status === 403) {
+        permissionError =
+          "The server denied permission to modify rerun requests for this selection (403).";
+        return;
+      }
       terminal = true;
       message =
         sent && ambiguousMutationError(cause)
           ? `Outcome unknown. The server may have completed the request. No automatic retry or same-review resubmission will be made. Refresh results and inspect rerun state before opening a new review. ${detail}`
-          : sent && cause instanceof FetchError && cause.status === 403
-            ? "The server denied permission to modify rerun requests for this selection (403)."
-            : `${detail} Refresh results or reload the page, then open a new review before submitting again.`;
+          : `${detail} Refresh results or reload the page, then open a new review before submitting again.`;
     } finally {
       busy = false;
       if (live) onbusy(false);
@@ -419,12 +428,13 @@
     closeOnOutsideClick={false}
     aria-labelledby={`${id}-title`}
     oncancel={(event) => {
-      if (busy) event.preventDefault();
+      if (busy || permissionError) event.preventDefault();
     }}
     onkeydown={(event) => {
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
+        if (event.repeat) return;
         const help = event.currentTarget.querySelector<HTMLElement>(
           ".rerun-priority-help:popover-open",
         );
@@ -604,6 +614,7 @@
       </Modal.Content.Body>
       <Modal.Content.Footer>
         <Button
+          bind:ref={submitButton}
           type="button"
           severity="brand"
           disabled={!canSubmit}
@@ -622,10 +633,23 @@
               await onrefresh();
             }}>Close and refresh results</Button
           >{/if}
-        <Button type="button" disabled={busy} onclick={close}>Cancel</Button>
+        <Button
+          bind:ref={cancelButton}
+          type="button"
+          disabled={busy}
+          onclick={close}>Cancel</Button
+        >
       </Modal.Content.Footer>
     </Modal.Content>
   </Modal>
+  {#if permissionError}
+    <ErrorModal
+      message={permissionError}
+      ondismiss={() => (permissionError = "")}
+      fallbackFocus={() =>
+        submitButton?.disabled === false ? submitButton : cancelButton}
+    />
+  {/if}
 {/if}
 
 <style>

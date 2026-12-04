@@ -4375,51 +4375,82 @@ void test("date-only all matches enables reruns without enabling issue mutations
   }
 });
 
-void test("rerun without a visible global grant reports server denial without retrying", async () => {
-  assert.ok(harness);
-  harness.resetApi();
-  harness.resetAuth();
-  harness.resetSearchUrl("http://localhost/test-results?artefacts=one");
-  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
-    permissions: ["change_rerun_bulk"],
-  });
-  const { FetchError } = harness;
-  harness.setHandler((path) => {
-    if (path === "test-executions/reruns?silent=true")
-      return Promise.reject(
-        new FetchError("FetchError", 403, new Response(null, { status: 403 })),
+for (const action of /** @type {const} */ (["Create", "Delete"])) {
+  void test(`${action} rerun permission denial opens an error modal and permits only manual retry`, async () => {
+    assert.ok(harness);
+    harness.resetApi();
+    harness.resetAuth();
+    harness.resetSearchUrl("http://localhost/test-results?artefacts=one");
+    harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+      permissions: ["change_rerun_bulk"],
+    });
+    const { FetchError } = harness;
+    const method = action === "Create" ? "POST" : "DELETE";
+    let allowed = false;
+    harness.setHandler((path) => {
+      if (path.startsWith("test-executions/reruns"))
+        return allowed
+          ? Promise.resolve(null)
+          : Promise.reject(
+              new FetchError(
+                "FetchError",
+                403,
+                new Response(null, { status: 403 }),
+              ),
+            );
+      return Promise.resolve(makePage(makeRows(2, 50, 0)));
+    });
+    const { component, target } = mountInDocument();
+    try {
+      await settlePromises();
+      clickButton(target, '[aria-label="Select all rows"]');
+      await settlePromises();
+      await openBulkMenu(target);
+      bulkButton(target, `${action} Rerun Requests…`).click();
+      await settlePromises();
+      const submit = bulkButton(target, `${action} rerun requests`);
+      assert.equal(submit.disabled, false);
+      submit.focus();
+      submit.click();
+      await settlePromises();
+      assert.equal(submit.disabled, true);
+      assert.match(
+        target.querySelector('dialog.error-dialog[open][role="alertdialog"]')
+          ?.textContent ?? "",
+        /server denied permission to modify rerun requests for this selection \(403\)/,
       );
-    return Promise.resolve(makePage(makeRows(2, 50, 0)));
+      submit.click();
+      await settlePromises();
+      const writes = () =>
+        harness?.requests.filter(({ options }) => options.method === method) ??
+        [];
+      assert.equal(writes().length, 1);
+      assert.ok(
+        !target.querySelector("dialog.bulk-rerun-review[open] [role=alert]"),
+      );
+      assert.doesNotMatch(
+        target.querySelector("dialog.bulk-rerun-review[open]")?.textContent ??
+          "",
+        /Close and refresh results/,
+      );
+      bulkButton(target, "Dismiss").click();
+      await settlePromises();
+      assert.ok(!target.querySelector("dialog.error-dialog"));
+      assert.ok(target.querySelector("dialog.bulk-rerun-review[open]"));
+      assert.equal(submit.disabled, false);
+      assert.ok(submit === browserWindow?.document.activeElement);
+      assert.equal(writes().length, 1);
+      allowed = true;
+      submit.click();
+      await settlePromises();
+      assert.equal(writes().length, 2);
+      assert.equal(writes()[0].options.body, writes()[1].options.body);
+      assert.ok(!target.querySelector("dialog.bulk-rerun-review[open]"));
+    } finally {
+      await unmountFromDocument(component, target);
+    }
   });
-  const { component, target } = mountInDocument();
-  try {
-    await settlePromises();
-    clickButton(target, '[aria-label="Select all rows"]');
-    await settlePromises();
-    await openBulkMenu(target);
-    bulkButton(target, "Create Rerun Requests…").click();
-    await settlePromises();
-    const submit = bulkButton(target, "Create rerun requests");
-    assert.equal(submit.disabled, false);
-    submit.click();
-    await settlePromises();
-    assert.equal(submit.disabled, true);
-    assert.match(
-      target.querySelector("dialog.bulk-rerun-review[open] [role=alert]")
-        ?.textContent ?? "",
-      /server denied permission to modify rerun requests for this selection \(403\)/,
-    );
-    submit.click();
-    await settlePromises();
-    assert.equal(
-      harness.requests.filter(({ options }) => options.method === "POST")
-        .length,
-      1,
-    );
-  } finally {
-    await unmountFromDocument(component, target);
-  }
-});
+}
 
 void test("rerun submits for a server-authorized artefact scope without global change_rerun", async () => {
   assert.ok(harness);
