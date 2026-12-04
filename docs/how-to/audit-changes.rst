@@ -12,63 +12,23 @@ made, for example during a retrospective audit or an investigation.
 You can browse the changelogs in the Test Observer dashboard or query them with
 the REST API.
 
-View an artefact's changelog
-============================
+Use the dashboard
+=================
 
-1. Open the artefact's page in the dashboard.
-2. In the page header, next to the artefact's status and reviewers, select
-   **Changelog**.
+Open an artefact's page in the dashboard to find links to its changelog and to
+the changelog of each of its environment reviews. From a changelog you can:
 
-The **Artefact changelog** page lists one entry per change, newest first. Each
-entry shows:
+* See every change to the artefact or environment review, newest first, with
+  when it happened, the operation and who made it.
+* Open a single change to see the full snapshot of the record after that
+  change, or its raw JSON.
 
-* **Date**: when the change was made, in your browser's local time.
-* **Operation**: **Created** (``I`` in the API), **Updated** (``U``) or
-  **Deleted** (``D``). Created and updated entries hold the record as it was
-  after the change; deleted entries hold the record as it was when deleted.
-* **Author**: who made the change, followed by the kind of author in
-  parentheses. The author can be a signed-in user (``Jane Doe (user)``), an
-  application using an API key (``my-ci (application)``) or an automation such
-  as a background task (``celery.integrate_with_kernel_swm (automation)``). If
-  no author was recorded, it is shown as **Unknown**.
+Operations are shown as **Created** (``I`` in the API), **Updated** (``U``) or
+**Deleted** (``D``). An author can be a signed-in user, an application using an
+API key, or an automation such as a background task.
 
-Entries are shown 50 per page; use **Previous** and **Next** to move between
-pages.
-
-If an artefact has been approved or rejected, the page header also shows who
-made that decision after the status, for example "by Jane Doe". This is the
-author of the change that moved the artefact into its current status. If that
-change was not recorded, the header shows "Author unavailable".
-
-View an environment review's changelog
-======================================
-
-1. Open the artefact's page in the dashboard.
-2. Expand the environment whose review you want to check.
-3. Select **View review changelog**.
-
-The **Environment review changelog** page has the same layout as the artefact
-changelog, including the **Created** (``I``), **Updated** (``U``) and
-**Deleted** (``D``) operations. Changes to an environment review include changes to its review
-decisions and review comment.
-
-If you are not signed in, the changelog pages ask you to log in. If your
-account does not have the required permission, they show a message saying you
-don't have permission to view the changelog.
-
-Inspect a single change
-=======================
-
-Each changelog entry has two actions:
-
-* **Detail** opens the **Changelog detail** page. It shows the entry's
-  operation, date and author, and a table with every field of the record's
-  snapshot and its value.
-* **JSON** opens the raw audit entry, as returned by the API, in a new browser
-  tab. If nothing opens, allow pop-ups for the Test Observer dashboard and try
-  again.
-
-The **Changelog detail** page also has a **JSON** button.
+For approved or rejected artefacts, the artefact page also shows who made the
+decision.
 
 Query the audit log with the API
 ================================
