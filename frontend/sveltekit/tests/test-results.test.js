@@ -4421,6 +4421,49 @@ void test("rerun without a visible global grant reports server denial without re
   }
 });
 
+void test("rerun submits for a server-authorized artefact scope without global change_rerun", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl("http://localhost/test-results?artefacts=amr-test");
+  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+    permissions: ["change_rerun_bulk"],
+  });
+  const rows = makeRows(2, 50, 0);
+  harness.setHandler((path) => {
+    if (path === "test-executions/reruns?silent=true")
+      // Simulate the server accepting an artefact-matching-rule grant.
+      return Promise.resolve(null);
+    return Promise.resolve(makePage(rows));
+  });
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    clickButton(target, '[aria-label="Select all rows"]');
+    await settlePromises();
+    await openBulkMenu(target);
+    assert.equal(bulkButton(target, "Create Rerun Requests…").disabled, false);
+    bulkButton(target, "Create Rerun Requests…").click();
+    await settlePromises();
+    const submit = bulkButton(target, "Create rerun requests");
+    assert.equal(submit.disabled, false);
+    submit.click();
+    await settlePromises();
+    const write = harness.requests.find(
+      ({ path, options }) =>
+        path === "test-executions/reruns?silent=true" &&
+        options.method === "POST",
+    );
+    assert.ok(write?.options.body);
+    assert.deepEqual(JSON.parse(write.options.body), {
+      test_execution_ids: [101, 102],
+      priority: 0,
+    });
+  } finally {
+    await unmountFromDocument(component, target);
+  }
+});
+
 void test("a review permanently revokes on an observed page change, and Escape restores focus", async () => {
   assert.ok(harness);
   assert.ok(browserWindow);
