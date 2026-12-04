@@ -41,6 +41,10 @@ export interface AuditHistoryResponse {
   offset: number;
 }
 
+export interface AuditDetailResponse extends AuditListItemResponse {
+  data: Record<string, unknown>;
+}
+
 export interface FamilyResponse {
   name: FamilyName;
 }
