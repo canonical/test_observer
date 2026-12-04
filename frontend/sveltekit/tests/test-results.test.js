@@ -4386,18 +4386,11 @@ for (const action of /** @type {const} */ (["Create", "Delete"])) {
     });
     const { FetchError } = harness;
     const method = action === "Create" ? "POST" : "DELETE";
+    const pendingDenial = deferred();
     let allowed = false;
     harness.setHandler((path) => {
       if (path.startsWith("test-executions/reruns"))
-        return allowed
-          ? Promise.resolve(null)
-          : Promise.reject(
-              new FetchError(
-                "FetchError",
-                403,
-                new Response(null, { status: 403 }),
-              ),
-            );
+        return allowed ? Promise.resolve(null) : pendingDenial.promise;
       return Promise.resolve(makePage(makeRows(2, 50, 0)));
     });
     const { component, target } = mountInDocument();
@@ -4414,6 +4407,16 @@ for (const action of /** @type {const} */ (["Create", "Delete"])) {
       submit.click();
       await settlePromises();
       assert.equal(submit.disabled, true);
+      assert.equal(submit.textContent.trim(), "Submitting…");
+      assert.equal(bulkButton(target, "Cancel").disabled, true);
+      assert.doesNotMatch(
+        target.querySelector(".bulk-rerun-body")?.textContent ?? "",
+        /Submitting|in flight/,
+      );
+      pendingDenial.reject(
+        new FetchError("FetchError", 403, new Response(null, { status: 403 })),
+      );
+      await settlePromises();
       assert.match(
         target.querySelector('dialog.error-dialog[open][role="alertdialog"]')
           ?.textContent ?? "",
@@ -4432,6 +4435,9 @@ for (const action of /** @type {const} */ (["Create", "Delete"])) {
         target.querySelector("dialog.bulk-rerun-review[open]")?.textContent ??
           "",
         /Close and refresh results/,
+      );
+      assert.ok(
+        target.querySelector("dialog.error-dialog[open] footer button"),
       );
       bulkButton(target, "Dismiss").click();
       await settlePromises();

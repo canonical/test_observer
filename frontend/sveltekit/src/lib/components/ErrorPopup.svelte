@@ -56,4 +56,10 @@
     place-items: center;
     z-index: 1000;
   }
+
+  .overlay :global(.error-dialog) {
+    position: static;
+    margin: 0;
+    box-sizing: border-box;
+  }
 </style>

@@ -35,7 +35,11 @@
 >
   <h2 id={`${id}-title`}>Error</h2>
   <p id={`${id}-message`}>{message}</p>
-  <Button severity="negative" type="button" onclick={ondismiss}>Dismiss</Button>
+  <footer>
+    <Button severity="negative" type="button" onclick={ondismiss}
+      >Dismiss</Button
+    >
+  </footer>
 </dialog>
 
 <style>
@@ -53,6 +57,23 @@
   .error-dialog h2 {
     margin: 0 0 12px;
     color: #c7162b;
+  }
+
+  .error-dialog footer {
+    display: flex;
+    justify-content: flex-end;
+    margin-block-start: 1rem;
+  }
+
+  .error-dialog:modal {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    box-sizing: border-box;
+    width: calc(100% - 2rem);
+    block-size: fit-content;
+    max-block-size: calc(100dvh - 2rem);
+    overflow: auto;
   }
 
   .error-dialog::backdrop {

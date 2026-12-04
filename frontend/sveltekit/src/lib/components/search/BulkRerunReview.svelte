@@ -536,10 +536,6 @@
             refresh results to inspect its outcome.
           </p>{/if}
         {#if message}<p role="alert">{message}</p>{/if}
-        {#if busy}<p role="status">
-            Submitting… Closing is disabled while the request is in flight.
-            Leaving the page cannot undo a dispatched request.
-          </p>{/if}
         <div class="rerun-scope">
           {#if target?.kind === "explicit" && ids?.ok}
             <p>
