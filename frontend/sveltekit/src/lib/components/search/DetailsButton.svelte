@@ -45,9 +45,13 @@
 </Button>
 
 <style>
-  :global(.details-button) {
+  :global(.ds.button.details-button) {
     --lp-color-text-context: var(--lp-color-text-link-default);
     --lp-dimension-padding-inline-context: 0.25rem;
+    --lp-color-background-context: transparent;
+    --lp-color-background-hover-context: transparent;
+    --lp-color-background-active-context: transparent;
+    font: inherit;
     white-space: nowrap;
   }
 
@@ -66,6 +70,5 @@
   :global(.details-button:hover .text),
   :global(.details-button:focus-visible .text) {
     text-decoration: underline;
-    text-underline-offset: 0.15em;
   }
 </style>

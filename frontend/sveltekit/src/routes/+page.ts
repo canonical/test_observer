@@ -13,9 +13,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { error } from "@sveltejs/kit";
+import { redirect } from "@sveltejs/kit";
+import { resolve } from "$app/paths";
 import type { PageLoad } from "./$types";
 
 export const load: PageLoad = () => {
-  error(404, "Not found");
+  redirect(307, resolve("/test-results"));
 };
