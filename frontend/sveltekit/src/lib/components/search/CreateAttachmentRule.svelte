@@ -10,7 +10,7 @@
   } from "@canonical/svelte-ds-app-launchpad";
   import { HelpIcon } from "@canonical/svelte-icons";
   import { FetchError, silentApi } from "$lib/api/client";
-  import ErrorModal from "$lib/components/ErrorModal.svelte";
+  import BulkReviewError from "./BulkReviewError.svelte";
   import { userStore } from "$lib/stores/user.svelte";
   import type { AttachmentRuleFilters, Capability } from "$lib/testResultsBulk";
   import {
@@ -111,6 +111,21 @@
   const rulePermission = $derived(gate("attachmentRule"));
   const lookupPermission = $derived(gate("lookupIssue"));
   const creationPermission = $derived(gate("createIssue"));
+  const blocker = $derived(
+    invalidated
+      ? "The applied query, readiness or session changed. Close this review and open Create Attachment Rule again. Nothing further will be submitted; any in-flight request may already have completed."
+      : terminal || checking
+        ? ""
+        : !rulePermission.ok
+          ? rulePermission.reason
+          : !lookupPermission.ok
+            ? lookupPermission.reason
+            : choice?.kind === "external" &&
+                !retainedIssue &&
+                !creationPermission.ok
+              ? creationPermission.reason
+              : "",
+  );
   // An inconclusive /me check is not authorization. Allow another check, but
   // never allow an unknown mutation outcome to reach the write path again.
   const canRetryPermissionCheck = $derived(
@@ -393,16 +408,7 @@
           <strong>Note:</strong> This rule uses the applied filters and also matches
           future results. Row selection and grid filters don’t limit it.
         </p>
-        {#if !busy && !rulePermission.ok}<p
-            role={checking ? "status" : "alert"}
-          >
-            {rulePermission.reason}
-          </p>{/if}
-        {#if !busy && !checking && permissions?.status !== "unknown" && !lookupPermission.ok}<p
-            role="alert"
-          >
-            Issue lookup: {lookupPermission.reason}
-          </p>{/if}
+        {#if !busy && checking}<p role="status">Checking permissions…</p>{/if}
         {#if !checking && permissions?.status !== "unknown" && !userStore.current}<Link
             href={loginUrl}>Log in</Link
           >{/if}
@@ -422,11 +428,7 @@
               This will find or create the issue in Test Observer, then create
               the rule.
             </p>
-            {#if !busy && permissions?.status !== "unknown" && !creationPermission.ok}<p
-                role="alert"
-              >
-                {creationPermission.reason}
-              </p>{/if}{/if}
+          {/if}
           {#if !retainedIssue && !terminal && !invalidated}<Button
               type="button"
               density="dense"
@@ -446,6 +448,7 @@
             {base}
             allowed={pickerAllowed}
             canCreateIssue={() => creationPermission.ok}
+            onerror={(message) => (error = message)}
             onchoose={async (value) => {
               if (!currentScope()) return;
               choice = value;
@@ -488,12 +491,6 @@
                 {/if}
               </dd>{/each}
           </dl>{/if}
-        {#if invalidated}<p role="alert">
-            The applied query, readiness or session changed. Close this review
-            and open Create Attachment Rule again. Restoring the old values does
-            not renew this review. Nothing further will be submitted; any
-            in-flight request may already have completed.
-          </p>{/if}
       </Modal.Content.Body>
       <Modal.Content.Footer
         ><Button
@@ -515,9 +512,10 @@
   </Modal>
 {/if}
 
-{#if open && error && !busy}
-  <ErrorModal
-    message={error}
+{#if open}
+  <BulkReviewError
+    message={busy ? "" : error}
+    blocker={busy ? "" : blocker}
     ondismiss={() => (error = "")}
     fallbackFocus={() => (canSubmit ? submitButton : cancelButton)}
   />

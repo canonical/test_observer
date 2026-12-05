@@ -37,6 +37,7 @@
     dismissIssueReferenceHelp,
   } from "./BulkIssuePicker.svelte";
   import BulkRerunReview from "./BulkRerunReview.svelte";
+  import BulkReviewError from "./BulkReviewError.svelte";
   import { rerunIsBulk, type RerunOperation } from "$lib/testResultsReruns";
 
   let {
@@ -76,6 +77,8 @@
   const id = $props.id();
   let menu: ReturnType<typeof Popover>;
   let menuButton = $state<HTMLButtonElement>();
+  let submitButton = $state<HTMLButtonElement>();
+  let cancelButton = $state<HTMLButtonElement>();
   let permissions = $state.raw<BulkPermissions | null>(null);
   let checking = $state(false);
   let authController: AbortController | undefined;
@@ -145,6 +148,21 @@
         "Could not verify issue creation permissions. Reload the page and try again.",
     },
   );
+  const blocker = $derived(
+    status === "unknown"
+      ? ""
+      : invalid
+        ? invalidReviewMessage
+        : checking
+          ? ""
+          : !permission.ok
+            ? permission.reason
+            : !lookup.ok
+              ? lookup.reason
+              : choice?.kind === "external" && !retainedIssue && !creation.ok
+                ? creation.reason
+                : "",
+  );
   const menuReason = $derived(
     !capability.ok
       ? capability.reason
@@ -179,6 +197,7 @@
   const canSubmit = $derived(
     open &&
       !busy &&
+      !message &&
       !checking &&
       !invalid &&
       status !== "unknown" &&
@@ -289,7 +308,7 @@
     void rerunReview.start(action);
   }
   function close() {
-    if (busy) return;
+    if (busy || message) return;
     open = false;
     authController?.abort();
     void restoreTriggerFocus();
@@ -606,14 +625,7 @@
             {/if}
           </p>
         {/if}
-        {#if checking}<p role="status">
-            Checking permissions…
-          </p>{:else if !permission.ok}<p role="alert">
-            {permission.reason}
-          </p>{/if}
-        {#if !checking && !lookup.ok}<p role="alert">
-            Issue lookup: {lookup.reason}
-          </p>{/if}
+        {#if checking}<p role="status">Checking permissions…</p>{/if}
         {#if !userStore.current && !checking}<Link href={loginUrl}>Log in</Link
           >{/if}
         {#if retainedIssue}<p role="status">
@@ -631,7 +643,7 @@
               This will find or create the issue in Test Observer, then attach
               it.
             </p>
-            {#if !creation.ok}<p role="alert">{creation.reason}</p>{/if}{/if}
+          {/if}
           {#if !retainedIssue && !busy && !invalid && status !== "unknown"}<Button
               type="button"
               density="dense"
@@ -648,6 +660,7 @@
             {base}
             allowed={lookupPermission}
             canCreateIssue={() => creation.ok}
+            onerror={(detail) => (message = detail)}
             onchoose={async (value) => {
               choice = value;
               message = "";
@@ -675,8 +688,6 @@
                 : `I confirm I want to detach this issue from ${count.toLocaleString()} results.`}
             {/if}</label
           >{/if}
-        {#if reviewInvalidated}<p role="alert">{invalidReviewMessage}</p>{/if}
-        {#if message}<p role="alert">{message}</p>{/if}
         {#if busy}<p role="status">
             Submitting… Please wait. Closing and navigation are disabled while
             the request is in flight.
@@ -684,6 +695,7 @@
       </Modal.Content.Body>
       <Modal.Content.Footer>
         <Button
+          bind:ref={submitButton}
           id={`${id}-submit`}
           type="button"
           severity="brand"
@@ -705,10 +717,21 @@
               await onrefresh();
             }}>Close and refresh results</Button
           >{/if}
-        <Button type="button" disabled={busy} onclick={close}>Cancel</Button>
+        <Button
+          bind:ref={cancelButton}
+          type="button"
+          disabled={busy}
+          onclick={close}>Cancel</Button
+        >
       </Modal.Content.Footer>
     </Modal.Content>
   </Modal>
+  <BulkReviewError
+    message={busy ? "" : message}
+    blocker={busy ? "" : blocker}
+    ondismiss={() => (message = "")}
+    fallbackFocus={() => (canSubmit ? submitButton : cancelButton)}
+  />
 {/if}
 
 <style>

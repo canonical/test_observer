@@ -12,7 +12,7 @@
   } from "@canonical/svelte-ds-app-launchpad";
   import { HelpIcon } from "@canonical/svelte-icons";
   import { FetchError, silentApi } from "$lib/api/client";
-  import ErrorModal from "$lib/components/ErrorModal.svelte";
+  import BulkReviewError from "./BulkReviewError.svelte";
   import { userStore } from "$lib/stores/user.svelte";
   import {
     executionIds,
@@ -79,7 +79,6 @@
     error: string;
   }>({ key: "", count: null, error: "" });
   let message = $state("");
-  let permissionError = $state("");
   let submitButton = $state<HTMLButtonElement>();
   let cancelButton = $state<HTMLButtonElement>();
   let terminal = $state(false);
@@ -92,6 +91,9 @@
   const currentUserId = $derived(userStore.current?.id ?? null);
   const priorityValue = $derived(
     /^-?\d+$/.test(priority) ? Number(priority) : NaN,
+  );
+  const priorityValid = $derived(
+    Number.isSafeInteger(priorityValue) && Math.abs(priorityValue) <= 1_000_000,
   );
   const plan = $derived(
     target
@@ -132,6 +134,19 @@
             "Could not verify permissions. Reload the page and try again.",
         }),
   );
+  const blocker = $derived(
+    invalidated
+      ? "The selection, applied query or session changed. Close this review and open rerun actions again. Nothing further will be submitted from this review. If a request was already sent, it may still complete; refresh results to inspect its outcome."
+      : terminal || checking
+        ? ""
+        : !permission.ok
+          ? permission.reason
+          : ids && !ids.ok
+            ? ids.reason
+            : plan && !plan.ok && (operation === "delete" || priorityValid)
+              ? plan.reason
+              : preview.error,
+  );
   const previewKey = $derived(
     plan?.ok && "test_results_filters" in plan.value.payload
       ? JSON.stringify(plan.value.payload.test_results_filters)
@@ -160,7 +175,7 @@
   const canSubmit = $derived(
     open &&
       !busy &&
-      !permissionError &&
+      !message &&
       !checking &&
       !invalidated &&
       !terminal &&
@@ -331,13 +346,12 @@
     invalidated = false;
     terminal = false;
     message = "";
-    permissionError = "";
     open = true;
     onreview(true);
     await refreshPermissions();
   }
   function close() {
-    if (busy || permissionError) return;
+    if (busy || message) return;
     open = false;
     ++reviewGeneration;
     authController?.abort();
@@ -397,7 +411,7 @@
       // session must not receive the old request's message or completion.
       if (generation !== reviewGeneration || !currentScope()) return;
       if (sent && cause instanceof FetchError && cause.status === 403) {
-        permissionError =
+        message =
           "The server denied permission to modify rerun requests for this selection (403).";
         return;
       }
@@ -428,7 +442,7 @@
     closeOnOutsideClick={false}
     aria-labelledby={`${id}-title`}
     oncancel={(event) => {
-      if (busy || permissionError) event.preventDefault();
+      if (busy || message) event.preventDefault();
     }}
     onkeydown={(event) => {
       if (event.key === "Escape") {
@@ -467,6 +481,7 @@
               class="priority-input"
               type="text"
               inputmode="numeric"
+              aria-invalid={!priorityValid}
               value={priority}
               oninput={(event) => {
                 priority = event.currentTarget.value;
@@ -520,22 +535,9 @@
             <p role="status">For this action, {override} from Search.</p>
           {/each}
         {/if}
-        {#if ids && !ids.ok}<p role="alert">{ids.reason}</p>
-        {:else if plan && !plan.ok}<p role="alert">
-            {plan.reason}
-          </p>{/if}
-        {#if !permission.ok}<p role={checking ? "status" : "alert"}>
-            {permission.reason}
-          </p>{/if}
+        {#if checking}<p role="status">Checking permissions…</p>{/if}
         {#if !userStore.current && !checking}<Link href={loginUrl}>Log in</Link
           >{/if}
-        {#if invalidated}<p role="alert">
-            The selection, applied query or session changed. Close this review
-            and open rerun actions again. Nothing further will be submitted from
-            this review. If a request was already sent, it may still complete;
-            refresh results to inspect its outcome.
-          </p>{/if}
-        {#if message}<p role="alert">{message}</p>{/if}
         <div class="rerun-scope">
           {#if target?.kind === "explicit" && ids?.ok}
             <p>
@@ -551,8 +553,7 @@
               >
             </p>
           {:else if target?.kind === "query"}
-            {#if preview.error}<p role="alert">{preview.error}</p>
-            {:else if counting || count !== null}
+            {#if counting || count !== null}
               <p role="status">
                 <strong
                   >{target.count.toLocaleString()} Search results → {count ===
@@ -638,14 +639,12 @@
       </Modal.Content.Footer>
     </Modal.Content>
   </Modal>
-  {#if permissionError}
-    <ErrorModal
-      message={permissionError}
-      ondismiss={() => (permissionError = "")}
-      fallbackFocus={() =>
-        submitButton?.disabled === false ? submitButton : cancelButton}
-    />
-  {/if}
+  <BulkReviewError
+    message={busy ? "" : message}
+    blocker={busy ? "" : blocker}
+    ondismiss={() => (message = "")}
+    fallbackFocus={() => (canSubmit ? submitButton : cancelButton)}
+  />
 {/if}
 
 <style>

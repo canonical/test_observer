@@ -39,6 +39,7 @@
     allowed,
     canCreateIssue,
     onchoose,
+    onerror,
   }: {
     operation: IssueOperation;
     origin: string;
@@ -46,12 +47,13 @@
     allowed: () => Capability<true>;
     canCreateIssue?: () => boolean;
     onchoose: (choice: IssueChoice) => void;
+    onerror: (message: string) => void;
   } = $props();
   const id = $props.id();
   let query = $state("");
   let options = $state<PickedIssue[]>([]);
   let status = $state("");
-  let error = $state("");
+  let suggestionsFailed = $state(false);
   let resolving = $state(false);
   let retry = $state(0);
   const externalAllowed = $derived(
@@ -75,7 +77,7 @@
       scope === userStore.sessionVersion &&
       allowed().ok;
     options = [];
-    error = "";
+    suggestionsFailed = false;
     resolving = false;
     status = "";
     const timer =
@@ -91,7 +93,11 @@
               (cause: unknown) => {
                 if (current())
                   void issueRequestError(cause).then((message) => {
-                    if (current()) error = message;
+                    if (current()) {
+                      status = "";
+                      suggestionsFailed = true;
+                      onerror(message);
+                    }
                   });
               },
             );
@@ -125,7 +131,6 @@
     const controller = new AbortController();
     resolveController = controller;
     resolving = true;
-    error = "";
     try {
       const issue = await resolveExistingIssue(frozen, controller.signal);
       if (!controller.signal.aborted && allowed().ok) {
@@ -133,7 +138,7 @@
       }
     } catch (cause) {
       const message = await issueRequestError(cause);
-      if (!controller.signal.aborted) error = message;
+      if (!controller.signal.aborted && allowed().ok) onerror(message);
     } finally {
       if (!controller.signal.aborted) resolving = false;
     }
@@ -249,7 +254,7 @@
   {:else if query && !reference.ok && referenceLike}
     <p>That issue reference isn’t valid. See the accepted formats.</p>
   {/if}
-  {#if error}<p role="alert">{error}</p>
+  {#if suggestionsFailed}
     <Button type="button" density="dense" onclick={() => retry++}
       >Retry suggestions</Button
     >{/if}

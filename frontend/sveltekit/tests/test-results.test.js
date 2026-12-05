@@ -3826,6 +3826,72 @@ void test("attach sends cross-page result IDs and refreshes the current page wit
   }
 });
 
+for (const action of ["Attach", "Detach"]) {
+  void test(`${action} issue lookup and submission failures appear only in the error modal`, async () => {
+    assert.ok(harness);
+    harness.resetApi();
+    harness.resetAuth();
+    harness.resetSearchUrl("http://localhost/test-results?artefacts=one");
+    harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+      admin: true,
+    });
+    const { FetchError } = harness;
+    let lookupFailed = true;
+    const reject = (/** @type {string} */ detail) =>
+      Promise.reject(
+        new FetchError(
+          "FetchError",
+          409,
+          new Response(JSON.stringify({ detail }), { status: 409 }),
+        ),
+      );
+    harness.setHandler((path) => {
+      if (path === "issues/42")
+        return lookupFailed
+          ? reject("Issue lookup failed")
+          : Promise.resolve({ id: 42 });
+      if (path === `issues/42/${action.toLowerCase()}`)
+        return reject("Issue mutation failed");
+      return Promise.resolve(makePage(makeRows(2, 50, 0)));
+    });
+    const { component, target } = mountInDocument();
+    try {
+      await settlePromises();
+      clickButton(target, '[aria-label="Select row"]');
+      await settlePromises();
+      await openBulkMenu(target);
+      bulkButton(target, `${action} Issue…`).click();
+      await settlePromises();
+      const review = target.querySelector("dialog.bulk-issue-review[open]");
+      assert.ok(review);
+      await chooseIssue42(target);
+      assert.match(
+        target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+        /Issue lookup failed/,
+      );
+      assert.doesNotMatch(review.textContent, /Issue lookup failed/);
+      bulkButton(target, "Dismiss").click();
+      await settlePromises();
+      lookupFailed = false;
+      await chooseIssue42(target);
+      const submit = bulkButton(target, `${action} issue`);
+      submit.click();
+      await settlePromises();
+      assert.match(
+        target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+        /Issue mutation failed/,
+      );
+      assert.doesNotMatch(review.textContent, /Issue mutation failed/);
+      bulkButton(target, "Dismiss").click();
+      await settlePromises();
+      assert.equal(target.querySelector("dialog.error-dialog"), null);
+      assert.equal(submit.disabled, false);
+    } finally {
+      await unmountFromDocument(component, target);
+    }
+  });
+}
+
 void test("attachment rule on a compatible zero-result applied query persists independently of selection", async () => {
   assert.ok(harness);
   assert.ok(browserWindow);
@@ -4029,8 +4095,14 @@ void test("detach all matches keeps false, newer predicates and raw metadata in 
       /must match an existing Test Observer issue/,
     );
     await chooseIssue42(target, "https://github.com/org/repo/issues/404");
-    assert.match(review.textContent, /No exact existing issue/);
+    assert.match(
+      target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+      /No exact existing issue/,
+    );
+    assert.doesNotMatch(review.textContent, /No exact existing issue/);
     assert.equal(bulkButton(target, "Detach issue").disabled, true);
+    bulkButton(target, "Dismiss").click();
+    await settlePromises();
     await chooseIssue42(target, "https://github.com/org/repo/issues/42");
     assert.match(
       review.textContent,
@@ -4212,6 +4284,56 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
     }
   });
 }
+
+void test("rerun count preview failure stays in the error modal", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl(
+    "http://localhost/test-results?page_size=25&artefacts=one",
+  );
+  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+    admin: true,
+  });
+  const { FetchError } = harness;
+  harness.setHandler((path) => {
+    if (path.startsWith("test-results?"))
+      return Promise.reject(
+        new FetchError("FetchError", 503, new Response(null, { status: 503 })),
+      );
+    return Promise.resolve(
+      makePage(makeRows(51, 25, 0), { limit: 25, count: 51 }),
+    );
+  });
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    clickButton(target, '[aria-label="Select all rows"]');
+    await settlePromises();
+    bulkButton(target, "Select all 51 matches").click();
+    await settlePromises();
+    await openBulkMenu(target);
+    bulkButton(target, "Create Rerun Requests…").click();
+    await settlePromises();
+    const review = target.querySelector("dialog.bulk-rerun-review[open]");
+    assert.ok(review);
+    assert.match(
+      target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+      /Count preview failed/,
+    );
+    assert.doesNotMatch(review.textContent, /Count preview failed/);
+    bulkButton(target, "Dismiss").click();
+    await settlePromises();
+    assert.equal(target.querySelector("dialog.error-dialog"), null);
+    assert.equal(bulkButton(target, "Create rerun requests").disabled, true);
+    assert.equal(
+      bulkButton(target, "Close and refresh results").disabled,
+      false,
+    );
+  } finally {
+    await unmountFromDocument(component, target);
+  }
+});
 
 void test("all-matches rerun uses the same Flutter overrides for preview, link and submission", async () => {
   assert.ok(harness);
@@ -4556,7 +4678,25 @@ void test("a review permanently revokes on an observed page change, and Escape r
     assert.equal(bulkButton(target, "Attach issue").disabled, true);
     const review = target.querySelector("dialog.bulk-issue-review[open]");
     assert.ok(review);
-    assert.match(review.textContent, /Nothing further will be submitted/);
+    const error = target.querySelector("dialog.error-dialog[open]");
+    assert.ok(error);
+    assert.match(error.textContent, /Nothing further will be submitted/);
+    assert.doesNotMatch(
+      review.textContent,
+      /Nothing further will be submitted/,
+    );
+    error.dispatchEvent(
+      new browserWindow.KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+      }),
+    );
+    await settlePromises();
+    assert.equal(target.querySelector("dialog.error-dialog"), null);
+    assert.equal(
+      browserWindow.document.activeElement,
+      bulkButton(target, "Cancel"),
+    );
     review.dispatchEvent(
       new browserWindow.KeyboardEvent("keydown", {
         key: "Escape",
@@ -4715,12 +4855,24 @@ for (const reopen of [false, true]) {
       await settlePromises();
       assert.equal(submit.disabled, false);
       assert.equal(browserWindow.document.activeElement, submit);
+      assert.equal(target.querySelector("dialog.error-dialog"), null);
+      assert.doesNotMatch(
+        target.querySelector(".attachment-rule-body")?.textContent ?? "",
+        /Could not verify permissions/,
+      );
 
       if (reopen) {
         bulkButton(target, "Cancel").click();
         await settlePromises();
         bulkButton(target, "Create Attachment Rule…").click();
         await settlePromises();
+        assert.match(
+          target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+          /Could not verify permissions/,
+        );
+        bulkButton(target, "Dismiss").click();
+        await settlePromises();
+        assert.equal(target.querySelector("dialog.error-dialog"), null);
         assert.equal(
           bulkButton(target, "Create attachment rule").disabled,
           true,
@@ -4870,7 +5022,10 @@ void test("pending accepted paging blocks stale selection and writes before the 
     await settlePromises();
     assert.equal(harness.currentSearchUrl(), initialUrl);
     assert.equal(submit.disabled, true);
-    assert.match(target.textContent, /Nothing further will be submitted/);
+    assert.match(
+      target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+      /Scope or session changed/,
+    );
     second.resolve(false);
     await settlePromises();
     assert.equal(submit.disabled, true);
@@ -4878,6 +5033,8 @@ void test("pending accepted paging blocks stale selection and writes before the 
       harness.requests.some(({ options }) => options.method),
       false,
     );
+    bulkButton(target, "Dismiss").click();
+    await settlePromises();
     bulkButton(target, "Cancel").click();
     await settlePromises();
 
