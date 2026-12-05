@@ -94,17 +94,34 @@
   function gate(
     action: "attachmentRule" | "lookupIssue" | "createIssue",
   ): Capability<true> {
-    return checking
-      ? { ok: false, reason: "Checking permissions…" }
-      : (permissions?.check(action) ?? {
-          ok: false,
-          reason:
-            "Could not verify permissions. Reload the page and try again.",
-        });
+    if (checking) return { ok: false, reason: "Checking permissions…" };
+    if (permissions?.status === "unknown")
+      return {
+        ok: false,
+        reason:
+          "Could not verify permissions. Check that the API is available and try again.",
+      };
+    return (
+      permissions?.check(action) ?? {
+        ok: false,
+        reason: "Could not verify permissions. Close and reopen this review.",
+      }
+    );
   }
   const rulePermission = $derived(gate("attachmentRule"));
   const lookupPermission = $derived(gate("lookupIssue"));
   const creationPermission = $derived(gate("createIssue"));
+  // An inconclusive /me check is not authorization. Allow another check, but
+  // never allow an unknown mutation outcome to reach the write path again.
+  const canRetryPermissionCheck = $derived(
+    open &&
+      !busy &&
+      !checking &&
+      !invalidated &&
+      !terminal &&
+      !error &&
+      permissions?.status === "unknown",
+  );
   const canSubmit = $derived(
     open &&
       !busy &&
@@ -112,10 +129,13 @@
       !invalidated &&
       !terminal &&
       !error &&
-      rulePermission.ok &&
-      lookupPermission.ok &&
       Boolean(retainedIssue || choice) &&
-      (retainedIssue || choice?.kind !== "external" || creationPermission.ok),
+      (canRetryPermissionCheck ||
+        (rulePermission.ok &&
+          lookupPermission.ok &&
+          (retainedIssue ||
+            choice?.kind !== "external" ||
+            creationPermission.ok))),
   );
 
   function currentScope() {
@@ -378,10 +398,13 @@
           >
             {rulePermission.reason}
           </p>{/if}
-        {#if !busy && !checking && !lookupPermission.ok}<p role="alert">
+        {#if !busy && !checking && permissions?.status !== "unknown" && !lookupPermission.ok}<p
+            role="alert"
+          >
             Issue lookup: {lookupPermission.reason}
           </p>{/if}
-        {#if !checking && !userStore.current}<Link href={loginUrl}>Log in</Link
+        {#if !checking && permissions?.status !== "unknown" && !userStore.current}<Link
+            href={loginUrl}>Log in</Link
           >{/if}
         {#if retainedIssue}<p role="status">
             <strong>Issue #{retainedIssue.id} was created or found.</strong>
@@ -399,7 +422,9 @@
               This will find or create the issue in Test Observer, then create
               the rule.
             </p>
-            {#if !busy && !creationPermission.ok}<p role="alert">
+            {#if !busy && permissions?.status !== "unknown" && !creationPermission.ok}<p
+                role="alert"
+              >
                 {creationPermission.reason}
               </p>{/if}{/if}
           {#if !retainedIssue && !terminal && !invalidated}<Button
@@ -410,6 +435,10 @@
                 choice = null;
               }}>Choose another issue</Button
             >{/if}
+        {:else if canRetryPermissionCheck}
+          <Button type="button" onclick={() => void refreshPermissions()}>
+            Retry permission check
+          </Button>
         {:else if !busy && !checking && !terminal && !invalidated && lookupPermission.ok}
           <BulkIssuePicker
             operation="attach"

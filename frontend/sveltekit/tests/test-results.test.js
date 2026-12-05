@@ -4672,6 +4672,81 @@ void test("a rule retry retains its issue only until the review closes", async (
   }
 });
 
+for (const reopen of [false, true]) {
+  void test(`a failed attachment-rule permission check recovers ${reopen ? "after reopening" : "in the same review"}`, async () => {
+    assert.ok(harness);
+    assert.ok(browserWindow);
+    harness.resetApi();
+    harness.resetAuth();
+    harness.resetSearchUrl("http://localhost/test-results?environments=lab");
+    let apiUp = true;
+    harness.setAuthHandler(
+      () => Promise.resolve(apiUp ? "authenticated" : "unknown"),
+      { admin: true },
+    );
+    harness.setHandler((path) => {
+      if (path === "issues/42")
+        return Promise.resolve({
+          id: 42,
+          attachment_rules: [{ id: 12, enabled: true }],
+        });
+      if (path === "issues/42/attachment-rules")
+        return Promise.resolve({ id: 12, enabled: true });
+      return Promise.resolve(makePage([]));
+    });
+    const { component, target } = mountInDocument();
+    try {
+      const writes = () =>
+        harness?.requests.filter(({ options }) => options.method) ?? [];
+      await settlePromises();
+      bulkButton(target, "Create Attachment Rule…").click();
+      await settlePromises();
+      await chooseIssue42(target);
+      const submit = bulkButton(target, "Create attachment rule");
+      apiUp = false;
+      submit.click();
+      await settlePromises();
+      assert.match(
+        target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+        /Could not verify permissions/,
+      );
+      assert.equal(writes().length, 0);
+      bulkButton(target, "Dismiss").click();
+      await settlePromises();
+      assert.equal(submit.disabled, false);
+      assert.equal(browserWindow.document.activeElement, submit);
+
+      if (reopen) {
+        bulkButton(target, "Cancel").click();
+        await settlePromises();
+        bulkButton(target, "Create Attachment Rule…").click();
+        await settlePromises();
+        assert.equal(
+          bulkButton(target, "Create attachment rule").disabled,
+          true,
+        );
+        apiUp = true;
+        bulkButton(target, "Retry permission check").click();
+        await settlePromises();
+        assert.equal(writes().length, 0);
+        await chooseIssue42(target);
+      } else {
+        apiUp = true;
+      }
+
+      bulkButton(target, "Create attachment rule").click();
+      await settlePromises();
+      assert.deepEqual(
+        writes().map(({ path }) => path),
+        ["issues/42/attachment-rules"],
+      );
+      assert.ok(target.querySelector(".attachment-rule-toast"));
+    } finally {
+      await unmountFromDocument(component, target);
+    }
+  });
+}
+
 void test("an unconfirmed attachment rule stays non-retryable after dismissing its error modal", async () => {
   assert.ok(harness);
   assert.ok(browserWindow);

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Canonical Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
-import { userStore } from "$lib/stores/user.svelte";
+import { userStore, type AuthStatus } from "$lib/stores/user.svelte";
 import type { Capability } from "$lib/testResultsBulk";
 
 export type BulkPermissionAction =
@@ -12,6 +12,7 @@ export type BulkPermissionAction =
   | "autoRerun"
   | "lookupIssue";
 export interface BulkPermissions {
+  readonly status: AuthStatus;
   /** Recheck after opening a dialog AND before submission. This gate is revoked
    * on cancellation or any subsequent session refresh, not a durable token. */
   check(action: BulkPermissionAction, bulk?: boolean): Capability<true>;
@@ -28,6 +29,7 @@ export async function refreshBulkPermissions(
   const version = userStore.authorizationVersion;
   const status = await pending;
   return Object.freeze({
+    status,
     check(action: BulkPermissionAction, bulk = true): Capability<true> {
       if (
         signal?.aborted ||
