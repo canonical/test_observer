@@ -10,6 +10,7 @@
   } from "@canonical/svelte-ds-app-launchpad";
   import { HelpIcon } from "@canonical/svelte-icons";
   import { FetchError, silentApi } from "$lib/api/client";
+  import ErrorModal from "$lib/components/ErrorModal.svelte";
   import { userStore } from "$lib/stores/user.svelte";
   import type { AttachmentRuleFilters, Capability } from "$lib/testResultsBulk";
   import {
@@ -43,7 +44,6 @@
     beforeOpen,
     onbusy,
     onreview,
-    oncomplete,
   }: {
     scope: (ownSubmission?: boolean) => Capability<AttachmentRuleFilters>;
     reviewKey: string;
@@ -55,17 +55,24 @@
     beforeOpen: () => void;
     onbusy: (busy: boolean) => void;
     onreview: (open: boolean) => void;
-    oncomplete: (message: string) => void;
   } = $props();
   const id = $props.id();
   let trigger = $state<HTMLButtonElement>();
+  let submitButton = $state<HTMLButtonElement>();
+  let cancelButton = $state<HTMLButtonElement>();
   let live = true;
   let open = $state(false);
   let busy = $state(false);
   let checking = $state(false);
   let invalidated = $state(false);
   let terminal = $state(false);
-  let message = $state("");
+  let error = $state("");
+  let success = $state("");
+  $effect(() => {
+    if (!success) return;
+    const timer = setTimeout(() => (success = ""), 6000);
+    return () => clearTimeout(timer);
+  });
   let target = $state.raw<AttachmentRuleFilters | null>(null);
   let openedKey = $state("");
   let reviewedUser = $state<number | null | undefined>(undefined);
@@ -104,6 +111,7 @@
       !checking &&
       !invalidated &&
       !terminal &&
+      !error &&
       rulePermission.ok &&
       lookupPermission.ok &&
       Boolean(retainedIssue || choice) &&
@@ -166,7 +174,8 @@
     authorizationVersion = userStore.authorizationVersion;
     invalidated = false;
     terminal = false;
-    message = "";
+    error = "";
+    success = "";
     choice = null;
     retainedIssue = null;
     open = true;
@@ -184,7 +193,7 @@
         ?.focus({ preventScroll: true });
   }
   function close() {
-    if (busy) return;
+    if (busy || error) return;
     open = false;
     choice = null;
     retainedIssue = null;
@@ -206,9 +215,9 @@
       : choice;
     busy = true;
     onbusy(true);
-    message = "";
     let sent = false;
     let postAccepted = false;
+    let resolvedIssue: PickedIssue | undefined;
     try {
       await refreshPermissions();
       if (!currentScope()) return;
@@ -218,7 +227,7 @@
         ...(chosen?.kind === "external" ? [gate("createIssue")] : []),
       ]) {
         if (!permission.ok) {
-          message = permission.reason;
+          error = permission.reason;
           return;
         }
       }
@@ -232,14 +241,14 @@
           }),
         );
         if (!live) return;
-        retainedIssue = issue;
+        resolvedIssue = issue;
         if (!currentScope()) return;
         await refreshPermissions();
         if (!currentScope()) return;
       }
       for (const permission of [gate("attachmentRule"), gate("lookupIssue")]) {
         if (!permission.ok) {
-          message = permission.reason;
+          error = permission.reason;
           return;
         }
       }
@@ -259,9 +268,7 @@
       const issueBody: unknown = await silentApi(`issues/${issue.id}`);
       if (!live || !currentScope()) return;
       confirmRuleIssue(issueBody, issue.id, ruleId);
-      oncomplete(
-        `Enabled attachment rule #${ruleId} created for issue #${issue.id}. This persistent rule uses the applied search for ongoing matching. No one-off attachment was requested; current results and selection were not refreshed or changed by this action.`,
-      );
+      success = `Enabled attachment rule #${ruleId} created for issue #${issue.id}.`;
       busy = false;
       onbusy(false);
       close();
@@ -273,8 +280,8 @@
       // even an authoritative read denial must not enable duplicate rule POSTs.
       if ((sent && ambiguousMutationError(cause)) || postAccepted) {
         terminal = true;
-        message = `Outcome unknown or unconfirmed. The server may have created the rule or issue. No automatic retry or same-review resubmission will be made. Inspect the issue, then close and start a new review if needed. ${detail}`;
-      } else message = detail;
+        error = `Outcome unknown or unconfirmed. The server may have created the rule or issue. No automatic retry or same-review resubmission will be made. Inspect the issue, then close and start a new review if needed. ${detail}`;
+      } else error = detail;
       // An explicit retry after a definite non-auth rejection rechecks
       // permissions in submit(). Authorization denials require a new review.
       if (
@@ -287,7 +294,10 @@
     } finally {
       busy = false;
       checking = false;
-      if (live) onbusy(false);
+      if (live) {
+        if (open && resolvedIssue) retainedIssue = resolvedIssue;
+        onbusy(false);
+      }
     }
   }
   onDestroy(() => {
@@ -363,10 +373,12 @@
           <strong>Note:</strong> This rule uses the applied filters and also matches
           future results. Row selection and grid filters don’t limit it.
         </p>
-        {#if !rulePermission.ok}<p role={checking ? "status" : "alert"}>
+        {#if !busy && !rulePermission.ok}<p
+            role={checking ? "status" : "alert"}
+          >
             {rulePermission.reason}
           </p>{/if}
-        {#if !checking && !lookupPermission.ok}<p role="alert">
+        {#if !busy && !checking && !lookupPermission.ok}<p role="alert">
             Issue lookup: {lookupPermission.reason}
           </p>{/if}
         {#if !checking && !userStore.current}<Link href={loginUrl}>Log in</Link
@@ -387,15 +399,15 @@
               This will find or create the issue in Test Observer, then create
               the rule.
             </p>
-            {#if !creationPermission.ok}<p role="alert">
+            {#if !busy && !creationPermission.ok}<p role="alert">
                 {creationPermission.reason}
               </p>{/if}{/if}
-          {#if !retainedIssue && !busy && !terminal && !invalidated}<Button
+          {#if !retainedIssue && !terminal && !invalidated}<Button
               type="button"
               density="dense"
+              disabled={busy}
               onclick={() => {
                 choice = null;
-                message = "";
               }}>Choose another issue</Button
             >{/if}
         {:else if !busy && !checking && !terminal && !invalidated && lookupPermission.ok}
@@ -408,7 +420,6 @@
             onchoose={async (value) => {
               if (!currentScope()) return;
               choice = value;
-              message = "";
               await tick();
               if (currentScope())
                 document
@@ -454,28 +465,57 @@
             not renew this review. Nothing further will be submitted; any
             in-flight request may already have completed.
           </p>{/if}
-        {#if message}<p role="alert">{message}</p>{/if}
-        {#if busy}<p role="status">
-            Submitting… Closing and navigation are disabled while the request is
-            in flight.
-          </p>{/if}
       </Modal.Content.Body>
       <Modal.Content.Footer
         ><Button
+          bind:ref={submitButton}
           id={`${id}-submit`}
           type="button"
           severity="brand"
           disabled={!canSubmit}
           onclick={submit}
           >{busy ? "Submitting…" : "Create attachment rule"}</Button
-        ><Button type="button" disabled={busy} onclick={close}>Cancel</Button
+        ><Button
+          bind:ref={cancelButton}
+          type="button"
+          disabled={busy}
+          onclick={close}>Cancel</Button
         ></Modal.Content.Footer
       >
     </Modal.Content>
   </Modal>
 {/if}
 
+{#if open && error && !busy}
+  <ErrorModal
+    message={error}
+    ondismiss={() => (error = "")}
+    fallbackFocus={() => (canSubmit ? submitButton : cancelButton)}
+  />
+{/if}
+
+<div role="status" aria-atomic="true" class="attachment-rule-status">
+  {#if success}<p class="attachment-rule-toast">{success}</p>{/if}
+</div>
+
 <style>
+  .attachment-rule-status {
+    position: fixed;
+    inset-block-start: 1rem;
+    inset-inline-end: 1rem;
+    z-index: 20;
+    max-inline-size: min(24rem, calc(100% - 2rem));
+    pointer-events: none;
+  }
+  .attachment-rule-toast {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    background: var(--lp-color-background-default);
+    color: var(--lp-color-text-default);
+    border: 1px solid var(--lp-color-border-default);
+    border-radius: 0.25rem;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
+  }
   .query-rule-action {
     display: flex;
     align-items: center;

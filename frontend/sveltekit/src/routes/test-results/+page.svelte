@@ -1643,9 +1643,6 @@
         onreview={(value) => {
           ruleReview = value;
         }}
-        oncomplete={(message) => {
-          bulkMessage = message;
-        }}
       />
     </div>
   </div>
