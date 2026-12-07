@@ -19,8 +19,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from httpx import Response
+from prometheus_client import REGISTRY
 
 from test_observer.common.enums import Permission
+from test_observer.common.metric_collectors import _get_base_metric_labels
 from test_observer.data_access.models import (
     TestExecution,
 )
@@ -151,6 +153,28 @@ def test_add_execution_metadata_add_same_twice(
     response = execute(test_execution.id, {"execution_metadata": sample_execution_metadata})
 
     assert response.json()["execution_metadata"] == sample_execution_metadata
+
+
+def test_add_execution_metadata_twice_counts_metric_once(
+    execute: Execute, test_execution: TestExecution, generator: DataGenerator
+):
+    generator.gen_test_result(generator.gen_test_case(name="patch-metric"), test_execution)
+    labels = {
+        **_get_base_metric_labels(test_execution),
+        "test_name": "patch-metric",
+        "status": "PASSED",
+        "metadata_category": "k",
+        "metadata_value": "v",
+    }
+
+    def metric() -> float:
+        return REGISTRY.get_sample_value("test_observer_test_results_metadata", labels) or 0.0
+
+    start = metric()
+    for _ in range(2):
+        execute(test_execution.id, {"execution_metadata": {"k": ["v"]}})
+
+    assert metric() - start == 1
 
 
 def test_add_execution_metadata_add_different(

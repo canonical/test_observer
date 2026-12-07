@@ -14,11 +14,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 from fastapi import Depends, HTTPException, Security
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, selectinload
 
 from test_observer.common.enums import Permission
 from test_observer.common.metric_collectors import (
+    remove_test_result_metric,
     update_test_results_metric,
 )
 from test_observer.common.permissions import permission_checker
@@ -83,6 +84,14 @@ def post_results(
         if result.template_id and test_case.template_id != result.template_id:
             test_case.template_id = result.template_id
 
+        replaced = db.scalars(
+            select(TestResult).where(
+                TestResult.test_execution_id == test_execution.id,
+                TestResult.test_case_id == test_case.id,
+            )
+        ).all()
+        for old_result in replaced:
+            remove_test_result_metric(test_execution, old_result)
         db.execute(
             delete(TestResult).where(
                 TestResult.test_execution_id == test_execution.id,

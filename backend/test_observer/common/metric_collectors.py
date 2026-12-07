@@ -31,6 +31,7 @@ if TYPE_CHECKING:
         TestResult,
     )
 
+from test_observer.common.metrics_initializer import _get_cutoff_date
 from test_observer.data_access.models import TestExecution
 
 
@@ -68,6 +69,39 @@ def update_test_results_metric(
         test_name=test_case.name,
         status=result.status.value,
     ).inc()
+    _adjust_metadata_metric(test_execution, test_case.name, result.status.value, 1)
+
+
+def _is_counted_in_metrics(test_result: "TestResult") -> bool:
+    """Whether the gauges include the result; the initializer skips results older than its window."""
+    cutoff = _get_cutoff_date()
+    return cutoff is None or test_result.created_at > cutoff
+
+
+def _adjust_metadata_metric(test_execution: "TestExecution", test_name: str, status: str, delta: int) -> None:
+    """Move the metadata metric for one result by the execution's attached metadata."""
+    base_labels = _get_base_metric_labels(test_execution)
+    for row in test_execution.execution_metadata:
+        test_results_metadata.labels(
+            **base_labels,
+            test_name=test_name,
+            status=status,
+            metadata_category=row.category,
+            metadata_value=row.value,
+        ).inc(delta)
+
+
+def remove_test_result_metric(test_execution: "TestExecution", test_result: "TestResult") -> None:
+    """Undo update_test_results_metric for a result that is being replaced."""
+    if not _is_counted_in_metrics(test_result):
+        return
+
+    test_results.labels(
+        **_get_base_metric_labels(test_execution),
+        test_name=test_result.test_case.name,
+        status=test_result.status.value,
+    ).dec()
+    _adjust_metadata_metric(test_execution, test_result.test_case.name, test_result.status.value, -1)
 
 
 def update_triaged_results_metric(
@@ -108,6 +142,8 @@ def update_execution_metadata_metric(
     execution_metadata_rows = execution_metadata.to_rows()
 
     for test_result in test_execution.test_results:
+        if not _is_counted_in_metrics(test_result):
+            continue
         for metadata_row in execution_metadata_rows:
             test_results_metadata.labels(
                 **base_labels,

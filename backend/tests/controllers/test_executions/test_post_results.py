@@ -13,10 +13,16 @@
 # SPDX-FileCopyrightText: Copyright 2024 Canonical Ltd.
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from datetime import datetime, timedelta
+
 import pytest
 from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
+from sqlalchemy.orm import Session
 
+from test_observer.common.config import METRICS_INIT_DAYS
 from test_observer.common.enums import Permission
+from test_observer.common.metric_collectors import _get_base_metric_labels
 from test_observer.data_access.models import TestExecution, TestResult
 from tests.asserts import assert_fails_validation
 from tests.conftest import make_authenticated_request
@@ -191,6 +197,61 @@ def test_overwrites_result_if_matching_case_name(test_client: TestClient, test_e
     )
 
     _assert_results(request2, test_execution.test_results)
+
+
+def _post(test_client: TestClient, test_execution: TestExecution, name: str, status: str) -> None:
+    response = make_authenticated_request(
+        lambda: test_client.post(
+            f"/v1/test-executions/{test_execution.id}/test-results", json=[{"name": name, "status": status}]
+        ),
+        Permission.change_test,
+    )
+    assert response.status_code == 200
+
+
+def _gauge(metric: str, test_execution: TestExecution, name: str, status: str, **extra: str) -> float:
+    labels = {**_get_base_metric_labels(test_execution), "test_name": name, "status": status, **extra}
+    return REGISTRY.get_sample_value(metric, labels) or 0.0
+
+
+def test_reposting_results_keeps_metrics_correct(test_client: TestClient, test_execution: TestExecution):
+    metadata = {"metadata_category": "k", "metadata_value": "v"}
+    make_authenticated_request(
+        lambda: test_client.patch(
+            f"/v1/test-executions/{test_execution.id}", json={"execution_metadata": {"k": ["v"]}}
+        ),
+        Permission.change_test,
+    )
+
+    def counts() -> tuple[float, ...]:
+        return (
+            _gauge("test_observer_test_results", test_execution, "repost", "PASSED"),
+            _gauge("test_observer_test_results", test_execution, "repost", "FAILED"),
+            _gauge("test_observer_test_results_metadata", test_execution, "repost", "PASSED", **metadata),
+            _gauge("test_observer_test_results_metadata", test_execution, "repost", "FAILED", **metadata),
+        )
+
+    # The registry is shared across tests, so compare against the starting values
+    start = counts()
+
+    for status, expected in [("PASSED", (1, 0, 1, 0)), ("PASSED", (1, 0, 1, 0)), ("FAILED", (0, 1, 0, 1))]:
+        _post(test_client, test_execution, "repost", status)
+        assert tuple(now - before for now, before in zip(counts(), start, strict=True)) == expected
+
+
+def test_replacing_a_result_older_than_the_metrics_window_does_not_decrement(
+    test_client: TestClient, test_execution: TestExecution, db_session: Session
+):
+    _post(test_client, test_execution, "old", "PASSED")
+    start = _gauge("test_observer_test_results", test_execution, "old", "PASSED")
+    [result] = test_execution.test_results
+    result.created_at = datetime.now() - timedelta(days=METRICS_INIT_DAYS + 1)
+    db_session.commit()
+
+    _post(test_client, test_execution, "old", "FAILED")
+
+    # The initializer would not have counted the old result, so it must not go negative
+    assert _gauge("test_observer_test_results", test_execution, "old", "PASSED") == start
 
 
 def test_apply_test_result_attachment_rules(
