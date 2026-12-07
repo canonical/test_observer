@@ -44,8 +44,8 @@
 
 <style>
   .error-dialog {
-    background: white;
-    color: #111;
+    background: var(--lp-color-background-default);
+    color: var(--lp-color-text-default);
     border: none;
     border-radius: 8px;
     padding: 24px;
@@ -56,7 +56,7 @@
 
   .error-dialog h2 {
     margin: 0 0 12px;
-    color: #c7162b;
+    color: var(--lp-color-negative);
   }
 
   .error-dialog footer {

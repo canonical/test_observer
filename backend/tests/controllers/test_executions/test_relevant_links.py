@@ -122,3 +122,43 @@ def test_delete_relevant_link_test_execution_not_found(test_client: TestClient):
     )
     assert response.status_code == 404
     assert response.json() == {"detail": "TestExecution not found"}
+
+
+def test_delete_relevant_link_not_found(test_client: TestClient, generator: DataGenerator):
+    artefact = generator.gen_artefact("beta")
+    artefact_build = generator.gen_artefact_build(artefact)
+    environment = generator.gen_environment()
+    test_execution = generator.gen_test_execution(artefact_build, environment, ci_link="http://test.ci/link")
+    response = make_authenticated_request(
+        lambda: test_client.delete(f"/v1/test-executions/{test_execution.id}/links/99999"),
+        Permission.change_test,
+    )
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Link not found"}
+
+
+def test_delete_relevant_link_of_another_execution(
+    test_client: TestClient, generator: DataGenerator, db_session: Session
+):
+    artefact = generator.gen_artefact("beta")
+    artefact_build = generator.gen_artefact_build(artefact)
+    environment = generator.gen_environment()
+    execution_a = generator.gen_test_execution(artefact_build, environment, ci_link="http://test.ci/a")
+    execution_b = generator.gen_test_execution(
+        artefact_build,
+        environment,
+        ci_link="http://test.ci/b",
+        relevant_links=[{"label": "Link B", "url": "http://link.b"}],
+    )
+    db_session.refresh(execution_b)
+    link_id = execution_b.relevant_links[0].id
+
+    response = make_authenticated_request(
+        lambda: test_client.delete(f"/v1/test-executions/{execution_a.id}/links/{link_id}"),
+        Permission.change_test,
+    )
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Link not found"}
+    db_session.refresh(execution_b)
+    assert [link.id for link in execution_b.relevant_links] == [link_id]

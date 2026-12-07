@@ -57,6 +57,8 @@ def delete_link(id: int, link_id: int, db: Session = Depends(get_db)):
         (link for link in test_execution.relevant_links if link.id == link_id),
         None,
     )
+    if link is None:
+        raise HTTPException(status_code=404, detail="Link not found")
 
     db.delete(link)
     db.commit()
