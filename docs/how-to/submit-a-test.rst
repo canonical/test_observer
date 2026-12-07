@@ -51,7 +51,7 @@ Each ``<testcase>`` becomes a test result:
     * - ``<system-out>`` elements, joined with newlines
       - IO log, keeping at most the last 262144 characters
 
-Text over a limit is truncated, with a ``[truncated N characters]`` line first, and reported in the warnings.
+Text over a limit is truncated, with a ``[truncated N characters]`` line first, and reported in the warnings. The upload itself must be at most 32 MiB; a larger body is rejected with HTTP 413 and nothing is recorded.
 
 Each ``<property>`` of a ``<testsuite>`` is added to the execution metadata as is: the property ``name`` is the metadata category and its ``value`` is a metadata value. JUnit properties map one name to one value, so repeat the property to give a category several values. Values are not decoded, so a JSON list is stored as one value. Names and values must be 1 to 200 characters; others are skipped with a warning. Properties of a ``<testcase>`` are ignored.
 
