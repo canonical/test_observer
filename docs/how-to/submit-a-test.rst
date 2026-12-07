@@ -53,7 +53,7 @@ Each ``<testcase>`` with a ``name`` becomes a test result (one without a name is
 
 Text over a limit is truncated, with a ``[truncated N characters]`` line first, and reported in the warnings. The upload itself must be at most 32 MiB; a larger body is rejected with HTTP 413 and nothing is recorded.
 
-Each ``<property>`` of a ``<testsuite>`` is added to the execution metadata as is: the property ``name`` is the metadata category and its ``value`` (or, without a ``value`` attribute, its text) is one metadata value. A property holds a single value, so repeat the property to give a category several values. Repeated identical values are stored once, and the values of a category are listed in the order first seen. For example::
+Each ``<property>`` of a ``<testsuite>`` is added to the execution metadata as is: the property ``name`` is the metadata category and its ``value`` (or, without a ``value`` attribute, its text) is one metadata value. A property holds a single value, so repeat the property to give a category several values. Repeated identical values are stored once; the order of values within a category is not guaranteed. For example::
 
     <properties>
         <property name="charm" value="postgresql-k8s"/>
