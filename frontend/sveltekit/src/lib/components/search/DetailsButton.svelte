@@ -46,7 +46,7 @@
 
 <style>
   :global(.ds.button.details-button) {
-    --lp-color-text-context: var(--lp-color-text-link-default);
+    --lp-color-text-context: var(--color-text-link);
     --lp-dimension-padding-inline-context: 0.25rem;
     --lp-color-background-context: transparent;
     --lp-color-background-hover-context: transparent;
