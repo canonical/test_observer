@@ -1,0 +1,2 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites name="planning"><testsuite name="planning" tests="0" errors="0" failures="0" skipped="0"><properties><property name="charm_qa:planning:failure:reason" value="no candidate bundle" /><property name="charm_qa:charm" value="postgresql-k8s" /></properties></testsuite></testsuites>
