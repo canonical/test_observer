@@ -3615,6 +3615,15 @@ async function openBulkMenu(target) {
   await settlePromises();
 }
 
+/** @param {PageTarget} target @param {string} message */
+function assertBulkSuccess(target, message) {
+  const toasts = target.querySelectorAll(".bulk-success-toast");
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].textContent, message);
+  assert.equal(toasts[0].parentElement?.getAttribute("role"), "status");
+  assert.equal(target.querySelector(".bulk-message"), null);
+}
+
 /** @param {PageTarget} target @param {string} [reference] */
 async function chooseIssue42(target, reference = "/custom/base/issues/42") {
   const field = target.querySelector('dialog[open] [name="bulk-issue"]');
@@ -3805,6 +3814,7 @@ void test("attach sends cross-page result IDs and refreshes the current page wit
       ({ options }) => options.method === "POST",
     );
     assert.equal(mutation?.path, "issues/42/attach");
+    assertBulkSuccess(target, "Attach request for issue #42 completed.");
     assert.equal(mutation.options.body, '{"test_results":[3,28]}');
     assert.equal(
       harness.requests.at(-1)?.path,
@@ -3950,7 +3960,7 @@ void test("attachment rule on a compatible zero-result applied query persists in
       review.querySelector(".attachment-rule-body")?.textContent ?? "",
       /Submitting|in flight/,
     );
-    assert.equal(target.querySelector(".attachment-rule-toast"), null);
+    assert.equal(target.querySelector(".bulk-success-toast"), null);
     pendingRule.resolve({ id: 12, enabled: true });
     await settlePromises();
     const mutation = harness.requests.find(
@@ -3969,15 +3979,14 @@ void test("attachment rule on a compatible zero-result applied query persists in
       ).length,
       1,
     );
-    assert.equal(target.querySelector(".bulk-message"), null);
     assert.equal(
       target.querySelector("dialog.attachment-rule-review[open]"),
       null,
     );
     assert.equal(browserWindow.document.activeElement, rule);
-    assert.equal(
-      target.querySelector('[role="status"] .attachment-rule-toast')
-        ?.textContent,
+    assert.equal(target.querySelector("dialog.error-dialog"), null);
+    assertBulkSuccess(
+      target,
       "Enabled attachment rule #12 created for issue #42.",
     );
   } finally {
@@ -4118,6 +4127,7 @@ void test("detach all matches keeps false, newer predicates and raw metadata in 
       ({ options }) => options.method === "POST",
     );
     assert.equal(mutation?.path, "issues/42/detach");
+    assertBulkSuccess(target, "Detach request for issue #42 completed.");
     assert.equal(
       harness.requests.some(({ options }) => options.method === "PUT"),
       false,
@@ -4278,6 +4288,12 @@ for (const operation of /** @type {const} */ (["Create", "Delete"])) {
         test_execution_ids: [executionId],
         ...(operation === "Create" ? { priority: 0 } : {}),
       });
+      assertBulkSuccess(
+        target,
+        operation === "Create"
+          ? "Bulk rerun creation completed."
+          : "Bulk rerun deletion completed.",
+      );
       assert.equal(bulkButton(target, "Bulk actions").disabled, true);
     } finally {
       await unmountFromDocument(component, target);
@@ -4597,6 +4613,7 @@ for (const action of /** @type {const} */ (["Create", "Delete"])) {
         harness?.requests.filter(({ options }) => options.method === method) ??
         [];
       assert.equal(writes().length, 1);
+      assert.equal(target.querySelector(".bulk-success-toast"), null);
       assert.ok(
         !target.querySelector("dialog.bulk-rerun-review[open] [role=alert]"),
       );
@@ -4941,7 +4958,10 @@ for (const reopen of [false, true]) {
         writes().map(({ path }) => path),
         ["issues/42/attachment-rules"],
       );
-      assert.ok(target.querySelector(".attachment-rule-toast"));
+      assertBulkSuccess(
+        target,
+        "Enabled attachment rule #12 created for issue #42.",
+      );
     } finally {
       await unmountFromDocument(component, target);
     }
@@ -5091,7 +5111,7 @@ void test("an unconfirmed attachment rule stays non-retryable after dismissing i
       target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
       /Outcome unknown or unconfirmed/,
     );
-    assert.equal(target.querySelector(".attachment-rule-toast"), null);
+    assert.equal(target.querySelector(".bulk-success-toast"), null);
     bulkButton(target, "Dismiss").click();
     await settlePromises();
     const cancel = bulkButton(target, "Cancel");

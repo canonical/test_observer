@@ -45,6 +45,7 @@
     beforeOpen,
     onbusy,
     onreview,
+    oncomplete,
   }: {
     scope: (ownSubmission?: boolean) => Capability<AttachmentRuleFilters>;
     reviewKey: string;
@@ -56,6 +57,7 @@
     beforeOpen: () => void;
     onbusy: (busy: boolean) => void;
     onreview: (open: boolean) => void;
+    oncomplete: (message: string) => void;
   } = $props();
   const id = $props.id();
   let trigger = $state<HTMLButtonElement>();
@@ -72,12 +74,6 @@
   let invalidated = $state(false);
   let terminal = $state(false);
   let error = $state("");
-  let success = $state("");
-  $effect(() => {
-    if (!success) return;
-    const timer = setTimeout(() => (success = ""), 6000);
-    return () => clearTimeout(timer);
-  });
   let target = $state.raw<AttachmentRuleFilters | null>(null);
   let openedKey = $state("");
   let reviewedUser = $state<number | null | undefined>(undefined);
@@ -223,7 +219,6 @@
     invalidated = false;
     terminal = false;
     error = "";
-    success = "";
     choice = null;
     retainedIssue = null;
     open = true;
@@ -321,8 +316,12 @@
         const issueBody: unknown = await silentApi(`issues/${issue.id}`);
         if (!live || !currentScope()) return;
         confirmRuleIssue(issueBody, issue.id, ruleId);
-        success = `Enabled attachment rule #${ruleId} created for issue #${issue.id}.`;
-        return close;
+        return () => {
+          close();
+          oncomplete(
+            `Enabled attachment rule #${ruleId} created for issue #${issue.id}.`,
+          );
+        };
       } catch (cause) {
         const detail = await issueRequestError(cause);
         if (!live) return;
@@ -551,28 +550,7 @@
   />
 {/if}
 
-<div role="status" aria-atomic="true" class="attachment-rule-status">
-  {#if success}<p class="attachment-rule-toast">{success}</p>{/if}
-</div>
-
 <style>
-  .attachment-rule-status {
-    position: fixed;
-    inset-block-start: 1rem;
-    inset-inline-end: 1rem;
-    z-index: 20;
-    max-inline-size: min(24rem, calc(100% - 2rem));
-    pointer-events: none;
-  }
-  .attachment-rule-toast {
-    margin: 0;
-    padding: 0.75rem 1rem;
-    background: var(--lp-color-background-default);
-    color: var(--lp-color-text-default);
-    border: 1px solid var(--lp-color-border-default);
-    border-radius: 0.25rem;
-    box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
-  }
   .query-rule-action {
     display: flex;
     align-items: center;

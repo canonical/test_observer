@@ -412,7 +412,7 @@
         return async () => {
           await oncomplete(
             key,
-            `${action === "create" ? "Create" : "Delete"} rerun request completed. Refreshing current results and rerun state. The API does not report a changed count; requests are grouped and may be unchanged.`,
+            `Bulk rerun ${action === "create" ? "creation" : "deletion"} completed.`,
           );
           onclose();
         };

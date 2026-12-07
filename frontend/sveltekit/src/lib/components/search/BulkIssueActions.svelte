@@ -427,7 +427,7 @@
       const key = openedKey;
       status = "review";
       open = false;
-      const success = `${operation === "attach" ? "Attach" : "Detach"} request completed for issue #${issue.id}. Refreshing current results. The API does not report a changed count; already-${operation === "attach" ? "attached" : "detached"} results may be unchanged.`;
+      const success = `${operation === "attach" ? "Attach" : "Detach"} request for issue #${issue.id} completed.`;
       return async () => {
         await oncomplete(key, success);
         await restoreTriggerFocus();

@@ -528,7 +528,15 @@
   let ruleBusy = $state(false);
   let selectionReview = $state(false);
   let ruleReview = $state(false);
-  let bulkMessage = $state("");
+  let bulkSuccess = $state.raw<{ message: string } | null>(null);
+  function showBulkSuccess(message: string) {
+    bulkSuccess = { message };
+  }
+  $effect(() => {
+    if (!bulkSuccess) return;
+    const timer = setTimeout(() => (bulkSuccess = null), 6000);
+    return () => clearTimeout(timer);
+  });
   const reviewOpen = $derived(selectionReview || ruleReview);
   const bulkBusy = $derived(selectionBusy || ruleBusy);
   // The committed URL and response can remain unchanged while the router loads
@@ -642,7 +650,7 @@
   async function bulkComplete(key: string, message: string) {
     if (!live) return;
     if (key === bulkReviewKey) selection.clear();
-    bulkMessage = message;
+    showBulkSuccess(message);
     await refreshResults();
     if (live) tableRegion?.focus({ preventScroll: true });
   }
@@ -1642,10 +1650,15 @@
         onreview={(value) => {
           ruleReview = value;
         }}
+        oncomplete={showBulkSuccess}
       />
     </div>
   </div>
-  {#if bulkMessage}<p class="bulk-message" role="status">{bulkMessage}</p>{/if}
+  <div role="status" aria-atomic="true" class="bulk-success-status">
+    {#each bulkSuccess ? [bulkSuccess] : [] as notice (notice)}
+      <p class="bulk-success-toast">{notice.message}</p>
+    {/each}
+  </div>
 
   <dialog
     id={filterDrawerId}
@@ -2212,10 +2225,27 @@
     margin-bottom: 0.5rem;
   }
 
-  .results-actions,
-  .bulk-message {
+  .results-actions {
     flex: 0 0 auto;
     margin-bottom: 0.5rem;
+  }
+
+  .bulk-success-status {
+    position: fixed;
+    inset-block-start: 1rem;
+    inset-inline-end: 1rem;
+    z-index: 20;
+    max-inline-size: min(24rem, calc(100% - 2rem));
+    pointer-events: none;
+  }
+  .bulk-success-toast {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    background: var(--lp-color-background-default);
+    color: var(--lp-color-text-default);
+    border: 1px solid var(--lp-color-border-default);
+    border-radius: 0.25rem;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
   }
 
   .results-actions,
