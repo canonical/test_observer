@@ -48,7 +48,7 @@ Each ``<testcase>`` with a ``name`` becomes a test result (one without a name is
       - ``FAILED``; ``SKIPPED``; ``PASSED``
     * - ``message`` attributes of those elements, joined with commas
       - Comment, keeping at most the last 65536 characters
-    * - ``<system-out>`` elements, joined with newlines
+    * - ``<system-out>`` elements, each stripped of leading and trailing whitespace, joined with newlines
       - IO log, keeping at most the last 262144 characters
 
 Text over a limit is truncated, with a ``[truncated N characters]`` line first, and reported in the warnings. The upload itself must be at most 32 MiB; a larger body is rejected with HTTP 413 and nothing is recorded.
