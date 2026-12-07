@@ -2,9 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import { SEARCH_FILTER_KEYS, type SearchFilters } from "$lib/searchPageFilters";
+import type {
+  ResultExecutionContext,
+  SelectionSnapshot,
+} from "$lib/testResultsSelection.svelte";
 import {
   freezeValue,
+  positiveId,
   predicateFilters,
+  selectionQuery,
   type AppliedPredicate,
   type Frozen,
 } from "$lib/testResultsPredicate";
@@ -55,6 +61,13 @@ export function mutationFilters(
   return freezeValue(Object.fromEntries(entries));
 }
 
+function backendHasFilters(filters: TestResultMutationFilters): boolean {
+  // TestResultSearchFilters.has_filters explicitly excludes dates.
+  return Object.keys(filters).some(
+    (key) => key !== "from_date" && key !== "until_date",
+  );
+}
+
 export interface BulkReadiness {
   readonly available: boolean;
   readonly loading: boolean;
@@ -73,6 +86,115 @@ function readyReason(state: BulkReadiness): string | null {
     return "Load an accessible, successful current search response first.";
   if (state.mutating) return "Wait for the current operation to finish.";
   return null;
+}
+
+export type BulkTarget =
+  | {
+      readonly kind: "explicit";
+      readonly queryKey: string;
+      readonly resultIds: readonly number[];
+      readonly executions: readonly ResultExecutionContext[];
+    }
+  | {
+      readonly kind: "query";
+      readonly queryKey: string;
+      readonly filters: TestResultMutationFilters;
+      readonly count: number;
+    };
+
+/** Dialog-open snapshot, not a server snapshot. Query mode is explicit opt-in;
+ * zero selection never falls back to all. Counts can change on the server. */
+export function freezeBulkTarget(
+  selection: SelectionSnapshot,
+  applied: AppliedPredicate,
+  state: BulkReadiness,
+): Capability<BulkTarget> {
+  const reason = readyReason(state);
+  if (reason) return blocked(reason);
+  const query = selectionQuery(applied);
+  const selected = selection.query;
+  if (!query || !selected)
+    return blocked(
+      "Select results from the current valid applied query first.",
+    );
+  const selectedQuery = selectionQuery({
+    ...selected,
+    problems: [],
+  });
+  if (query.key !== selectedQuery?.key || query.key !== selected.key)
+    return blocked(
+      "Select results from the current valid applied query first.",
+    );
+  if (![...selection.explicitIds, ...selection.exclusions].every(positiveId))
+    return blocked(
+      "Selection contains invalid result IDs. Clear it and select results again.",
+    );
+  if (selection.allMatches) {
+    if (selection.exclusions.length)
+      return blocked(
+        "All-matches exclusions are not supported by the server. Remove all exclusions or select explicit rows instead.",
+      );
+    if (selection.explicitIds.length)
+      return blocked(
+        "Mixed explicit IDs and all-matches criteria are unsupported. Clear the selection and select again.",
+      );
+    if (
+      !Number.isSafeInteger(selection.matchCount) ||
+      selection.matchCount <= 0
+    )
+      return blocked("There are no current matches selected.");
+    const filters = mutationFilters(query.filters);
+    if (!backendHasFilters(filters))
+      return blocked(
+        "The server cannot bulk-mutate an unfiltered or date-only query. Add a non-date condition or select explicit rows.",
+      );
+    return allowed({
+      kind: "query" as const,
+      queryKey: query.key,
+      filters,
+      count: selection.matchCount,
+    });
+  }
+  if (selection.exclusions.length)
+    return blocked(
+      "Explicit selection cannot contain exclusions. Clear it and select again.",
+    );
+  const resultIds = [...new Set(selection.explicitIds)].sort((a, b) => a - b);
+  if (!resultIds.length)
+    return blocked(
+      "Select at least one result, or explicitly opt into all matches.",
+    );
+  const selectedIds = new Set(resultIds);
+  // Missing context may still attach issues. Reruns fail closed below rather
+  // than treating a result ID as an execution ID or guessing an off-page row.
+  const executions = selection.executions
+    .filter(({ resultId }) => selectedIds.has(resultId))
+    .map(({ resultId, executionId }) => ({ resultId, executionId }));
+  return allowed({
+    kind: "explicit" as const,
+    queryKey: query.key,
+    resultIds,
+    executions,
+  });
+}
+
+/** An exclusive union: the backend handles criteria as UNION/OR, never AND. */
+export type IssueAttachmentPayload =
+  | {
+      readonly test_results: readonly number[];
+      readonly test_results_filters?: never;
+    }
+  | {
+      readonly test_results_filters: TestResultMutationFilters;
+      readonly test_results?: never;
+    };
+
+export function issueAttachmentPayload(
+  target: BulkTarget,
+): IssueAttachmentPayload {
+  return target.kind === "explicit"
+    ? freezeValue({ test_results: [...target.resultIds] })
+    : freezeValue({ test_results_filters: structuredClone(target.filters) });
 }
 
 export interface AttachmentRuleFilters {
@@ -110,16 +232,10 @@ export function attachmentRuleFilters(
 ): Capability<AttachmentRuleFilters> {
   const reason = readyReason(state);
   if (reason) return blocked(reason);
-  if (applied.problems.length)
+  const query = selectionQuery(applied);
+  if (!query)
     return blocked("Apply a valid, nonempty query before creating a rule.");
-  let filters: TestResultMutationFilters;
-  try {
-    filters = mutationFilters(applied.filters);
-  } catch {
-    return blocked("Apply a valid, nonempty query before creating a rule.");
-  }
-  if (!Object.keys(filters).length)
-    return blocked("Apply a valid, nonempty query before creating a rule.");
+  const filters = mutationFilters(query.filters);
   const unsupported = Object.keys(filters).filter(
     (key) => !RULE_FIELDS.includes(key),
   );

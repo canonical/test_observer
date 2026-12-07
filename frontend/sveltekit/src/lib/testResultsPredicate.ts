@@ -32,6 +32,11 @@ export function positiveId(id: unknown): id is number {
   );
 }
 
+export interface SelectionQuery {
+  readonly key: string;
+  readonly filters: Frozen<SearchFilters>;
+}
+
 /** Validate typed data directly, not via GET serialization/URL parsing. Unknown
  * constraints must block instead of being silently lost by a clone. */
 export function predicateFilters(input: unknown): SearchFilters {
@@ -144,7 +149,44 @@ export function predicateFilters(input: unknown): SearchFilters {
   return copy;
 }
 
+/** Set-valued alternatives have semantic identity; dates compare at backend
+ * microsecond precision, while the original ISO text is retained for JSON. */
 export interface AppliedPredicate {
   filters: Frozen<SearchFilters>;
   problems: readonly string[];
+}
+
+export function selectionQuery(query: AppliedPredicate): SelectionQuery | null {
+  if (query.problems.length) return null;
+  try {
+    const filters = predicateFilters(query.filters);
+    const entries = SEARCH_FILTER_KEYS.map((key) => {
+      const value = filters[key];
+      if (key === "from_date" || key === "until_date") {
+        const instant = filters[key];
+        if (!instant) return [key, null];
+        const seconds = instant.replace(/\.\d+(?=Z|[+-]\d{2}:\d{2}$)/, "");
+        const fraction = /\.(\d+)/.exec(instant)?.[1] ?? "";
+        return [
+          key,
+          [Date.parse(seconds), fraction.slice(0, 6).padEnd(6, "0")],
+        ];
+      }
+      if (key === "execution_metadata")
+        return [
+          key,
+          filters.execution_metadata
+            .map(({ category, values }) => [category, [...values].sort()])
+            .sort((a, b) => {
+              const left = JSON.stringify(a);
+              const right = JSON.stringify(b);
+              return left === right ? 0 : left < right ? -1 : 1;
+            }),
+        ];
+      return [key, Array.isArray(value) ? [...value].sort() : value];
+    });
+    return freezeValue({ key: JSON.stringify(entries), filters });
+  } catch {
+    return null;
+  }
 }

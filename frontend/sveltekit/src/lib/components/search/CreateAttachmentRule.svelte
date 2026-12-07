@@ -41,7 +41,7 @@
     base,
     familyLabel,
     loginUrl,
-    blocked = false,
+    blocked,
     beforeOpen,
     onbusy,
     onreview,
@@ -53,7 +53,7 @@
     base: string;
     familyLabel: (value: string) => string;
     loginUrl: string;
-    blocked?: boolean;
+    blocked: boolean;
     beforeOpen: () => void;
     onbusy: (busy: boolean) => void;
     onreview: (open: boolean) => void;
@@ -460,6 +460,7 @@
           </Button>
         {:else if !busy && !checking && !terminal && !invalidated && lookupPermission.ok}
           <BulkIssuePicker
+            operation="attach"
             {origin}
             {base}
             allowed={pickerAllowed}
