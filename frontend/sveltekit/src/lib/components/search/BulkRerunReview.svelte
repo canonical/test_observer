@@ -13,6 +13,7 @@
   import { HelpIcon } from "@canonical/svelte-icons";
   import { FetchError, silentApi } from "$lib/api/client";
   import BulkReviewError from "./BulkReviewError.svelte";
+  import { bulkReviewSubmission } from "./bulkReviewSubmission.svelte";
   import { userStore } from "$lib/stores/user.svelte";
   import {
     executionIds,
@@ -60,7 +61,10 @@
   const id = $props.id();
   let live = true;
   let open = $state(false);
-  let busy = $state(false);
+  const submission = bulkReviewSubmission((value) => {
+    if (live) onbusy(value);
+  });
+  const busy = $derived(submission.busy);
   let target = $state.raw<BulkTarget | null>(null);
   let operation = $state<RerunOperation>("create");
   let onlyLatest = $state(true);
@@ -180,7 +184,7 @@
       !invalidated &&
       !terminal &&
       plan?.ok &&
-      permission.ok &&
+      (permission.ok || permissions?.status === "unknown") &&
       count !== null &&
       count > 0 &&
       (!needsAcknowledgment || acknowledged),
@@ -364,66 +368,62 @@
     if (!canSubmit || busy || !target || !plan?.ok || !currentScope()) return;
     // The entire effective plan, scope and acknowledgment are frozen BEFORE
     // reauthorization; no mutable controls are read after awaiting /me.
-    const submission = plan.value;
+    const payload = plan.value.payload;
     const action = operation;
     const key = openedKey;
     const bulk = rerunIsBulk(target);
     const generation = reviewGeneration;
-    busy = true;
-    onbusy(true);
-    message = "";
-    let sent = false;
-    try {
-      await refreshPermissions();
-      if (!currentScope()) return;
-      const gate = permissions?.check("rerun", bulk);
-      if (!gate?.ok) {
-        message =
-          gate && !gate.ok
-            ? gate.reason
-            : "Authorization is unknown. Start a new review.";
+    await submission.run(async () => {
+      message = "";
+      let sent = false;
+      try {
+        await refreshPermissions();
+        if (!currentScope()) return;
+        const gate = permissions?.check("rerun", bulk);
+        if (!gate?.ok) {
+          message =
+            permissions?.status === "unknown"
+              ? "Could not verify permissions. Check that the API is available and try again."
+              : (gate?.reason ??
+                "Authorization is unknown. Start a new review.");
+          return;
+        }
+        sent = true;
+        await silentApi(
+          `test-executions/reruns${action === "create" ? "?silent=true" : ""}`,
+          {
+            method: action === "create" ? "POST" : "DELETE",
+            body: JSON.stringify(payload),
+          },
+        );
+        if (!live) return;
+        if (generation !== reviewGeneration || !currentScope()) return;
+        open = false;
+        onreview(false);
+        return async () => {
+          await oncomplete(
+            key,
+            `${action === "create" ? "Create" : "Delete"} rerun request completed. Refreshing current results and rerun state. The API does not report a changed count; requests are grouped and may be unchanged.`,
+          );
+          onclose();
+        };
+      } catch (cause) {
+        const detail = await issueRequestError(cause);
+        // Parsing an HTTP error body is asynchronous too. An obsolete issue or
+        // session must not receive the old request's message or completion.
+        if (generation !== reviewGeneration || !currentScope()) return;
+        if (sent && cause instanceof FetchError && cause.status === 403) {
+          message =
+            "The server denied permission to modify rerun requests for this selection (403).";
+          return;
+        }
         terminal = true;
-        return;
-      }
-      sent = true;
-      await silentApi(
-        `test-executions/reruns${action === "create" ? "?silent=true" : ""}`,
-        {
-          method: action === "create" ? "POST" : "DELETE",
-          body: JSON.stringify(submission.payload),
-        },
-      );
-      if (!live) return;
-      if (generation !== reviewGeneration || !currentScope()) return;
-      open = false;
-      onreview(false);
-      // Release navigation/busy before the parent's result refresh unmounts us.
-      busy = false;
-      onbusy(false);
-      await oncomplete(
-        key,
-        `${action === "create" ? "Create" : "Delete"} rerun request completed. Refreshing current results and rerun state. The API does not report a changed count; requests are grouped and may be unchanged.`,
-      );
-      onclose();
-    } catch (cause) {
-      const detail = await issueRequestError(cause);
-      // Parsing an HTTP error body is asynchronous too. An obsolete issue or
-      // session must not receive the old request's message or completion.
-      if (generation !== reviewGeneration || !currentScope()) return;
-      if (sent && cause instanceof FetchError && cause.status === 403) {
         message =
-          "The server denied permission to modify rerun requests for this selection (403).";
-        return;
+          sent && ambiguousMutationError(cause)
+            ? `Outcome unknown. The server may have completed the request. No automatic retry or same-review resubmission will be made. Refresh results and inspect rerun state before opening a new review. ${detail}`
+            : `${detail} Refresh results or reload the page, then open a new review before submitting again.`;
       }
-      terminal = true;
-      message =
-        sent && ambiguousMutationError(cause)
-          ? `Outcome unknown. The server may have completed the request. No automatic retry or same-review resubmission will be made. Refresh results and inspect rerun state before opening a new review. ${detail}`
-          : `${detail} Refresh results or reload the page, then open a new review before submitting again.`;
-    } finally {
-      busy = false;
-      if (live) onbusy(false);
-    }
+    });
   }
   onDestroy(() => {
     live = false;
@@ -500,6 +500,7 @@
                   type="button"
                   density="dense"
                   aria-label="About rerun priority"
+                  disabled={busy}
                   aria-expanded={expanded}
                   aria-describedby={expanded
                     ? `${id}-priority-help`
@@ -608,8 +609,27 @@
               requests for these results.</label
             >{/if}
         </div>
+        {#if !busy && !message}
+          {#if invalidated}<p>
+              This review is no longer current. Close it and start again.
+            </p>
+          {:else if terminal || preview.error}<p>
+              Close and refresh results before submitting again.
+            </p>
+          {:else if !checking && !permission.ok && permissions?.status !== "unknown"}<p
+            >
+              Close and reopen the review after checking your access.
+            </p>
+          {:else if count === 0}<p>No results qualify for this action.</p>
+          {/if}
+        {/if}
       </Modal.Content.Body>
       <Modal.Content.Footer>
+        {#if !busy && !checking && !message && !invalidated && !terminal && permissions?.status === "unknown" && !canSubmit}
+          <Button type="button" onclick={() => void refreshPermissions()}
+            >Retry permission check</Button
+          >
+        {/if}
         <Button
           bind:ref={submitButton}
           type="button"

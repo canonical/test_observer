@@ -38,6 +38,7 @@
   } from "./BulkIssuePicker.svelte";
   import BulkRerunReview from "./BulkRerunReview.svelte";
   import BulkReviewError from "./BulkReviewError.svelte";
+  import { bulkReviewSubmission } from "./bulkReviewSubmission.svelte";
   import { rerunIsBulk, type RerunOperation } from "$lib/testResultsReruns";
 
   let {
@@ -103,8 +104,10 @@
     "The selection, applied query or session changed. Close this review and open Bulk actions again to review the current scope. Nothing further will be submitted from this review.";
   let reviewedSession = 0;
   let authorizationVersion = 0;
-  let submitted = false;
-  const busy = $derived(status === "submitting");
+  const submission = bulkReviewSubmission((value) => {
+    if (live) onbusy(value || rerunBusy);
+  });
+  const busy = $derived(submission.busy);
   const invalid = $derived(
     reviewInvalidated || status === "invalidated" || openedKey !== reviewKey,
   );
@@ -194,6 +197,7 @@
     return "";
   }
   const rerunReason = $derived(rerunDisabledReason());
+  const canRetryPermissionCheck = $derived(permissions?.status === "unknown");
   const canSubmit = $derived(
     open &&
       !busy &&
@@ -201,10 +205,11 @@
       !checking &&
       !invalid &&
       status !== "unknown" &&
-      permission.ok &&
-      lookup.ok &&
       Boolean(choice || retainedIssue) &&
-      (retainedIssue || choice?.kind !== "external" || creation.ok) &&
+      (canRetryPermissionCheck ||
+        (permission.ok &&
+          lookup.ok &&
+          (retainedIssue || choice?.kind !== "external" || creation.ok))) &&
       (count <= 50 || acknowledged),
   );
 
@@ -285,7 +290,6 @@
     choice = null;
     retainedIssue = null;
     acknowledged = false;
-    submitted = false;
     message = "";
     status = "checking";
     open = true;
@@ -321,12 +325,14 @@
     else restoreFallback();
   }
   async function submit() {
-    if (!canSubmit || submitted || !target) return;
-    submitted = true;
-    status = "submitting";
+    if (!canSubmit || !target) return;
+    const payload = issueAttachmentPayload(target);
+    await submission.run(() => submitAttachment(payload));
+  }
+  async function submitAttachment(
+    payload: ReturnType<typeof issueAttachmentPayload>,
+  ) {
     message = "";
-    // Mark busy synchronously, before any await or second click/navigation.
-    onbusy(true);
     let mutationStarted = false;
     try {
       await refreshPermissions();
@@ -351,7 +357,9 @@
       ]) {
         if (!gate.ok) {
           status = retainedIssue ? "partial" : "error";
-          message = gate.reason;
+          message = canRetryPermissionCheck
+            ? "Could not verify permissions. Check that the API is available and try again."
+            : gate.reason;
           return;
         }
       }
@@ -386,7 +394,9 @@
       for (const gate of [attachmentPermission(), lookupPermission()]) {
         if (!gate.ok) {
           status = retainedIssue ? "partial" : "error";
-          message = gate.reason;
+          message = canRetryPermissionCheck
+            ? "Could not verify permissions. Check that the API is available and try again."
+            : gate.reason;
           return;
         }
       }
@@ -394,7 +404,7 @@
       mutationStarted = true;
       await silentApi(`issues/${issue.id}/${operation}`, {
         method: "POST",
-        body: JSON.stringify(issueAttachmentPayload(target)),
+        body: JSON.stringify(payload),
       });
       if (!live) return;
       if (!currentScope()) {
@@ -406,12 +416,11 @@
       const key = openedKey;
       status = "review";
       open = false;
-      onbusy(rerunBusy);
-      await oncomplete(
-        key,
-        `${operation === "attach" ? "Attach" : "Detach"} request completed for issue #${issue.id}. Refreshing current results. The API does not report a changed count; already-${operation === "attach" ? "attached" : "detached"} results may be unchanged.`,
-      );
-      await restoreTriggerFocus();
+      const success = `${operation === "attach" ? "Attach" : "Detach"} request completed for issue #${issue.id}. Refreshing current results. The API does not report a changed count; already-${operation === "attach" ? "attached" : "detached"} results may be unchanged.`;
+      return async () => {
+        await oncomplete(key, success);
+        await restoreTriggerFocus();
+      };
     } catch (cause) {
       const detail = await issueRequestError(cause);
       if (!live) return;
@@ -425,11 +434,6 @@
         status = retainedIssue ? "partial" : "error";
         message = `${retainedIssue ? "The issue was created or found, but attachment did not complete. Retrying explicitly uses this same issue ID, never creates it again. " : ""}${detail}`;
       }
-    } finally {
-      submitted = false;
-      if (live && status === "submitting")
-        status = retainedIssue ? "partial" : "error";
-      if (live) onbusy(rerunBusy);
     }
   }
 
@@ -653,6 +657,10 @@
                 status = "review";
               }}>Choose another issue</Button
             >{/if}
+        {:else if !busy && !invalid && status !== "unknown" && !checking && canRetryPermissionCheck}
+          <Button type="button" onclick={() => void refreshPermissions()}
+            >Retry permission check</Button
+          >
         {:else if open && !busy && !invalid && status !== "unknown" && !checking && lookup.ok}
           <BulkIssuePicker
             {operation}
@@ -688,10 +696,15 @@
                 : `I confirm I want to detach this issue from ${count.toLocaleString()} results.`}
             {/if}</label
           >{/if}
-        {#if busy}<p role="status">
-            Submitting… Please wait. Closing and navigation are disabled while
-            the request is in flight.
-          </p>{/if}
+        {#if !busy && !message && (invalid || status === "unknown" || (!canRetryPermissionCheck && blocker))}
+          <p class="recovery-note">
+            {status === "unknown"
+              ? "Check the issue and refresh results before submitting again."
+              : invalid
+                ? "This review is no longer current. Close it and start again."
+                : "Attachment permissions are not available. Close and reopen the review after checking your access."}
+          </p>
+        {/if}
       </Modal.Content.Body>
       <Modal.Content.Footer>
         <Button

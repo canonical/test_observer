@@ -11,6 +11,7 @@
   import { HelpIcon } from "@canonical/svelte-icons";
   import { FetchError, silentApi } from "$lib/api/client";
   import BulkReviewError from "./BulkReviewError.svelte";
+  import { bulkReviewSubmission } from "./bulkReviewSubmission.svelte";
   import { userStore } from "$lib/stores/user.svelte";
   import type { AttachmentRuleFilters, Capability } from "$lib/testResultsBulk";
   import {
@@ -62,7 +63,10 @@
   let cancelButton = $state<HTMLButtonElement>();
   let live = true;
   let open = $state(false);
-  let busy = $state(false);
+  const submission = bulkReviewSubmission((value) => {
+    if (live) onbusy(value);
+  });
+  const busy = $derived(submission.busy);
   let checking = $state(false);
   let invalidated = $state(false);
   let terminal = $state(false);
@@ -248,92 +252,92 @@
     const chosen = retainedIssue
       ? { kind: "existing" as const, issue: retainedIssue }
       : choice;
-    busy = true;
-    onbusy(true);
-    let sent = false;
-    let postAccepted = false;
-    let resolvedIssue: PickedIssue | undefined;
-    try {
-      await refreshPermissions();
-      if (!currentScope()) return;
-      for (const permission of [
-        gate("attachmentRule"),
-        gate("lookupIssue"),
-        ...(chosen?.kind === "external" ? [gate("createIssue")] : []),
-      ]) {
-        if (!permission.ok) {
-          error = permission.reason;
-          return;
-        }
-      }
-      let issue = chosen?.kind === "existing" ? chosen.issue : null;
-      if (!issue && chosen?.kind === "external") {
-        sent = true;
-        issue = pickedIssue(
-          await silentApi("issues", {
-            method: "PUT",
-            body: JSON.stringify({ url: chosen.url }),
-          }),
-        );
-        if (!live) return;
-        resolvedIssue = issue;
-        if (!currentScope()) return;
+    await submission.run(async () => {
+      let sent = false;
+      let postAccepted = false;
+      let resolvedIssue: PickedIssue | undefined;
+      try {
         await refreshPermissions();
         if (!currentScope()) return;
-      }
-      for (const permission of [gate("attachmentRule"), gate("lookupIssue")]) {
-        if (!permission.ok) {
-          error = permission.reason;
-          return;
+        for (const permission of [
+          gate("attachmentRule"),
+          gate("lookupIssue"),
+          ...(chosen?.kind === "external" ? [gate("createIssue")] : []),
+        ]) {
+          if (!permission.ok) {
+            error = permission.reason;
+            return;
+          }
         }
+        let issue = chosen?.kind === "existing" ? chosen.issue : null;
+        if (!issue && chosen?.kind === "external") {
+          sent = true;
+          issue = pickedIssue(
+            await silentApi("issues", {
+              method: "PUT",
+              body: JSON.stringify({ url: chosen.url }),
+            }),
+          );
+          if (!live) return;
+          resolvedIssue = issue;
+          if (!currentScope()) return;
+          await refreshPermissions();
+          if (!currentScope()) return;
+        }
+        for (const permission of [
+          gate("attachmentRule"),
+          gate("lookupIssue"),
+        ]) {
+          if (!permission.ok) {
+            error = permission.reason;
+            return;
+          }
+        }
+        if (!issue) throw new Error("Choose one issue first.");
+        // No result IDs, attach endpoint, count request or result refresh belongs
+        // to this workflow. The predicate is independent of row selection.
+        sent = true;
+        const body: unknown = await silentApi(
+          `issues/${issue.id}/attachment-rules`,
+          {
+            method: "POST",
+            body: JSON.stringify({ enabled: true, ...filters }),
+          },
+        );
+        postAccepted = true;
+        if (!live || !currentScope()) return;
+        const ruleId = createdRule(body);
+        // POST's actual response has no issue_id; confirm issue membership using
+        // its existing read API rather than inventing one or claiming success.
+        const issueBody: unknown = await silentApi(`issues/${issue.id}`);
+        if (!live || !currentScope()) return;
+        confirmRuleIssue(issueBody, issue.id, ruleId);
+        success = `Enabled attachment rule #${ruleId} created for issue #${issue.id}.`;
+        return close;
+      } catch (cause) {
+        const detail = await issueRequestError(cause);
+        if (!live) return;
+        currentScope();
+        // A failed verification read is also unknown after a successful POST:
+        // even an authoritative read denial must not enable duplicate rule POSTs.
+        if ((sent && ambiguousMutationError(cause)) || postAccepted) {
+          terminal = true;
+          error = `Outcome unknown or unconfirmed. The server may have created the rule or issue. No automatic retry or same-review resubmission will be made. Inspect the issue, then close and start a new review if needed. ${detail}`;
+        } else error = detail;
+        // An explicit retry after a definite non-auth rejection rechecks
+        // permissions in submit(). Authorization denials require a new review.
+        if (
+          sent &&
+          cause instanceof FetchError &&
+          (cause.status === 401 || cause.status === 403)
+        ) {
+          permissions = null;
+        }
+      } finally {
+        checking = false;
+        if (live && open && resolvedIssue) retainedIssue = resolvedIssue;
       }
-      if (!issue) throw new Error("Choose one issue first.");
-      // No result IDs, attach endpoint, count request or result refresh belongs
-      // to this workflow. The predicate is independent of row selection.
-      sent = true;
-      const body: unknown = await silentApi(
-        `issues/${issue.id}/attachment-rules`,
-        { method: "POST", body: JSON.stringify({ enabled: true, ...filters }) },
-      );
-      postAccepted = true;
-      if (!live || !currentScope()) return;
-      const ruleId = createdRule(body);
-      // POST's actual response has no issue_id; confirm issue membership using
-      // its existing read API rather than inventing one or claiming success.
-      const issueBody: unknown = await silentApi(`issues/${issue.id}`);
-      if (!live || !currentScope()) return;
-      confirmRuleIssue(issueBody, issue.id, ruleId);
-      success = `Enabled attachment rule #${ruleId} created for issue #${issue.id}.`;
-      busy = false;
-      onbusy(false);
-      close();
-    } catch (cause) {
-      const detail = await issueRequestError(cause);
-      if (!live) return;
-      currentScope();
-      // A failed verification read is also unknown after a successful POST:
-      // even an authoritative read denial must not enable duplicate rule POSTs.
-      if ((sent && ambiguousMutationError(cause)) || postAccepted) {
-        terminal = true;
-        error = `Outcome unknown or unconfirmed. The server may have created the rule or issue. No automatic retry or same-review resubmission will be made. Inspect the issue, then close and start a new review if needed. ${detail}`;
-      } else error = detail;
-      // An explicit retry after a definite non-auth rejection rechecks
-      // permissions in submit(). Authorization denials require a new review.
-      if (
-        sent &&
-        cause instanceof FetchError &&
-        (cause.status === 401 || cause.status === 403)
-      ) {
-        permissions = null;
-      }
-    } finally {
-      busy = false;
-      checking = false;
-      if (live) {
-        if (open && resolvedIssue) retainedIssue = resolvedIssue;
-        onbusy(false);
-      }
-    }
+    });
   }
   onDestroy(() => {
     live = false;
@@ -491,6 +495,18 @@
                 {/if}
               </dd>{/each}
           </dl>{/if}
+        {#if !busy && !error}
+          {#if invalidated}<p>
+              This review is no longer current. Close it and start again.
+            </p>
+          {:else if terminal}<p>
+              Check the issue for an existing rule before starting a new review.
+            </p>
+          {:else if blocker && !canRetryPermissionCheck}<p>
+              Close and reopen the review after checking your access.
+            </p>
+          {/if}
+        {/if}
       </Modal.Content.Body>
       <Modal.Content.Footer
         ><Button

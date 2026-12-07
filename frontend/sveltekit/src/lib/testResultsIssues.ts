@@ -7,13 +7,7 @@ import type { BulkTarget, Capability } from "$lib/testResultsBulk";
 
 export type IssueOperation = "attach" | "detach";
 export type IssueReviewStatus =
-  | "checking"
-  | "review"
-  | "submitting"
-  | "error"
-  | "partial"
-  | "unknown"
-  | "invalidated";
+  "checking" | "review" | "error" | "partial" | "unknown" | "invalidated";
 export interface PickedIssue {
   id: number;
   label: string;

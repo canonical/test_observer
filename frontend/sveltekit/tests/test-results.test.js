@@ -4899,6 +4899,90 @@ for (const reopen of [false, true]) {
   });
 }
 
+for (const action of ["Attach", "Detach", "Create", "Delete"]) {
+  void test(`${action} review thaws after a failed preflight and blocks retry after an uncertain write`, async () => {
+    assert.ok(harness);
+    assert.ok(browserWindow);
+    harness.resetApi();
+    harness.resetAuth();
+    harness.resetSearchUrl("http://localhost/test-results?artefacts=one");
+    let reserved = true;
+    harness.setAuthHandler(
+      () => Promise.resolve(reserved ? "authenticated" : "unknown"),
+      { admin: true },
+    );
+    const pendingWrite = deferred();
+    const isIssue = action === "Attach" || action === "Detach";
+    const label = `${action}${isIssue ? " issue" : " rerun requests"}`;
+    harness.setHandler((path, options) => {
+      if (options.method) return pendingWrite.promise;
+      if (path === "issues/42") return Promise.resolve({ id: 42 });
+      return Promise.resolve(makePage(makeRows(2, 50, 0)));
+    });
+    const { component, target } = mountInDocument();
+    try {
+      const writes = () =>
+        harness?.requests.filter(({ options }) => options.method).length;
+      await settlePromises();
+      clickButton(target, '[aria-label="Select row"]');
+      await settlePromises();
+      await openBulkMenu(target);
+      bulkButton(
+        target,
+        `${action}${isIssue ? " Issue" : " Rerun Requests"}…`,
+      ).click();
+      await settlePromises();
+      if (isIssue) await chooseIssue42(target);
+      const submit = bulkButton(target, label);
+      assert.equal(submit.disabled, false);
+      reserved = false;
+      submit.click();
+      await settlePromises();
+      assert.match(
+        target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+        /Could not verify permissions/,
+      );
+      assert.equal(writes(), 0);
+      bulkButton(target, "Dismiss").click();
+      await settlePromises();
+      assert.equal(submit.disabled, false);
+      assert.equal(browserWindow.document.activeElement, submit);
+      assert.equal(writes(), 0);
+
+      reserved = true;
+      submit.click();
+      submit.click();
+      await settlePromises();
+      assert.equal(writes(), 1);
+      assert.equal(bulkButton(target, "Cancel").disabled, true);
+      pendingWrite.reject(new Error("Response lost"));
+      await settlePromises();
+      assert.match(
+        target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+        /Outcome unknown/,
+      );
+      bulkButton(target, "Dismiss").click();
+      await settlePromises();
+      assert.equal(submit.disabled, true);
+      assert.equal(bulkButton(target, "Cancel").disabled, false);
+      assert.equal(
+        bulkButton(target, "Close and refresh results").disabled,
+        false,
+      );
+      assert.match(
+        target.querySelector(isIssue ? ".bulk-issue-body" : ".bulk-rerun-body")
+          ?.textContent ?? "",
+        /refresh results before submitting again/i,
+      );
+      submit.click();
+      await settlePromises();
+      assert.equal(writes(), 1);
+    } finally {
+      await unmountFromDocument(component, target);
+    }
+  });
+}
+
 void test("an unconfirmed attachment rule stays non-retryable after dismissing its error modal", async () => {
   assert.ok(harness);
   assert.ok(browserWindow);
