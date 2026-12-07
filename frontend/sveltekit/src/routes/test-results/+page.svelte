@@ -642,14 +642,16 @@
   async function refreshResults() {
     if (!live) return;
     prepareReview();
+    // A mutation may have changed the dataset even when the predicate has not.
+    // Discard both result IDs and their captured execution context before reload.
+    selection.clear();
     mutationRefresh = { url: pageHref, attempt: retryGeneration + 1 };
     ++retryGeneration;
     await tick();
   }
 
-  async function bulkComplete(key: string, message: string) {
+  async function bulkComplete(_key: string, message: string) {
     if (!live) return;
-    if (key === bulkReviewKey) selection.clear();
     showBulkSuccess(message);
     await refreshResults();
     if (live) tableRegion?.focus({ preventScroll: true });

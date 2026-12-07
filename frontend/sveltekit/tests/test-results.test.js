@@ -3762,18 +3762,22 @@ void test("attach sends cross-page result IDs and refreshes the current page wit
       "view_issue",
       "change_issue_attachment",
       "change_issue_attachment_bulk",
+      "change_rerun_bulk",
     ],
   });
+  let searchRequests = 0;
   harness.setHandler((path) => {
     if (path === "issues/42")
       return Promise.resolve({ id: 42, title: "Local issue" });
     if (path === "issues/42/attach") return Promise.resolve(null);
+    if (path === "test-executions/reruns?silent=true")
+      return Promise.resolve(null);
     const offset = Number(
       new URL(path, "http://localhost").searchParams.get("offset"),
     );
-    return Promise.resolve(
-      makePage(makeRows(28, 25, offset), { offset, limit: 25, count: 28 }),
-    );
+    const rows = makeRows(28, 25, offset);
+    if (++searchRequests >= 3) rows[0].test_execution.id = 9999;
+    return Promise.resolve(makePage(rows, { offset, limit: 25, count: 28 }));
   });
   const { component, target } = mountInDocument();
   try {
@@ -3831,6 +3835,21 @@ void test("attach sends cross-page result IDs and refreshes the current page wit
       browserWindow?.document.activeElement,
       target.querySelector(".results-page"),
     );
+    clickButton(target, '[aria-label="Select row"]');
+    await settlePromises();
+    await openBulkMenu(target);
+    bulkButton(target, "Create Rerun Requests…").click();
+    await settlePromises();
+    bulkButton(target, "Create rerun requests").click();
+    await settlePromises();
+    const rerun = harness.requests.find(({ path }) =>
+      path.startsWith("test-executions/reruns"),
+    );
+    assert.ok(rerun?.options.body);
+    assert.deepEqual(JSON.parse(rerun.options.body), {
+      test_execution_ids: [9999],
+      priority: 0,
+    });
   } finally {
     await unmountFromDocument(component, target);
   }
@@ -4988,11 +5007,20 @@ for (const action of ["Attach", "Detach", "Create", "Delete"]) {
       { admin: true },
     );
     const pendingWrite = deferred();
+    const pendingRefresh = deferred();
+    let searchRequests = 0;
+    let writeRequests = 0;
     const isIssue = action === "Attach" || action === "Detach";
     const label = `${action}${isIssue ? " issue" : " rerun requests"}`;
     harness.setHandler((path, options) => {
-      if (options.method) return pendingWrite.promise;
+      if (options.method) {
+        writeRequests++;
+        return writeRequests === 1
+          ? pendingWrite.promise
+          : Promise.resolve(null);
+      }
       if (path === "issues/42") return Promise.resolve({ id: 42 });
+      if (++searchRequests === 2) return pendingRefresh.promise;
       return Promise.resolve(makePage(makeRows(2, 50, 0)));
     });
     const { component, target } = mountInDocument();
@@ -5076,11 +5104,97 @@ for (const action of ["Attach", "Detach", "Create", "Delete"]) {
       submit.click();
       await settlePromises();
       assert.equal(writes(), 1);
+
+      bulkButton(target, "Close and refresh results").click();
+      await settlePromises();
+      assert.equal(searchRequests, 2);
+      assert.equal(bulkButton(target, "Bulk actions").disabled, true);
+      assert.equal(
+        target
+          .querySelector('[aria-label="Select row"]')
+          ?.getAttribute("aria-checked"),
+        "false",
+      );
+      const refreshedRows = makeRows(2, 50, 0);
+      refreshedRows[0].test_execution.id = 9999;
+      pendingRefresh.resolve(makePage(refreshedRows));
+      await settlePromises();
+      assert.equal(bulkButton(target, "Bulk actions").disabled, true);
+      assert.equal(
+        target
+          .querySelector('[aria-label="Select row"]')
+          ?.getAttribute("aria-checked"),
+        "false",
+      );
+      assert.equal(writes(), 1);
+
+      // Reselecting captures the refreshed execution rather than the old one.
+      clickButton(target, '[aria-label="Select row"]');
+      await settlePromises();
+      await openBulkMenu(target);
+      bulkButton(target, "Create Rerun Requests…").click();
+      await settlePromises();
+      bulkButton(target, "Create rerun requests").click();
+      await settlePromises();
+      const secondWrite = harness.requests.filter(
+        ({ options }) => options.method,
+      )[1];
+      assert.ok(secondWrite?.options.body);
+      assert.deepEqual(JSON.parse(secondWrite.options.body), {
+        test_execution_ids: [9999],
+        priority: 0,
+      });
     } finally {
       await unmountFromDocument(component, target);
     }
   });
 }
+
+void test("uncertain all-matches mutation refresh clears the selection rule", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl("http://localhost/test-results?artefacts=one");
+  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+    admin: true,
+  });
+  harness.setHandler((path, options) => {
+    if (options.method) return Promise.reject(new Error("Response lost"));
+    if (path === "issues/42") return Promise.resolve({ id: 42 });
+    return Promise.resolve(makePage(makeRows(3, 2, 0), { count: 3 }));
+  });
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    clickButton(target, '[aria-label="Select all rows"]');
+    await settlePromises();
+    bulkButton(target, "Select all 3 matches").click();
+    await settlePromises();
+    await openBulkMenu(target);
+    bulkButton(target, "Attach Issue…").click();
+    await settlePromises();
+    await chooseIssue42(target);
+    bulkButton(target, "Attach issue").click();
+    await settlePromises();
+    bulkButton(target, "Dismiss").click();
+    await settlePromises();
+    bulkButton(target, "Close and refresh results").click();
+    await settlePromises();
+    assert.equal(bulkButton(target, "Bulk actions").disabled, true);
+    assert.equal(
+      target
+        .querySelector('[aria-label="Select all rows"]')
+        ?.getAttribute("aria-checked"),
+      "false",
+    );
+    assert.equal(
+      harness.requests.filter(({ options }) => options.method).length,
+      1,
+    );
+  } finally {
+    await unmountFromDocument(component, target);
+  }
+});
 
 void test("an unconfirmed attachment rule stays non-retryable after dismissing its error modal", async () => {
   assert.ok(harness);
