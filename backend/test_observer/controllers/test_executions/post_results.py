@@ -50,6 +50,11 @@ def post_results(
     request: list[TestResultRequest],
     db: Session = Depends(get_db),
 ):
+    test_execution = lock_test_execution(db, id)
+    upsert_test_results(db, test_execution, request)
+
+
+def lock_test_execution(db: Session, id: int) -> TestExecution:
     # Serialise concurrent requests for the same execution. Without this lock,
     # a retry can miss uncommitted inserts from the first request (READ COMMITTED)
     # and produce duplicate rows.
@@ -67,7 +72,12 @@ def post_results(
     if test_execution is None:
         raise HTTPException(status_code=404, detail="TestExecution not found")
 
-    request = collapse_repeated_test_names(test_execution.id, request)
+    return test_execution
+
+
+def upsert_test_results(db: Session, test_execution: TestExecution, results: list[TestResultRequest]) -> None:
+    """Create or update the execution's result for each given test case, leaving its other results alone."""
+    results = collapse_repeated_test_names(test_execution.id, results)
 
     existing_results: dict[int, TestResult] = {}
     for existing in db.scalars(
@@ -75,7 +85,7 @@ def post_results(
         .join(TestCase)
         .where(
             TestResult.test_execution_id == test_execution.id,
-            TestCase.name.in_({result.name for result in request}),
+            TestCase.name.in_({result.name for result in results}),
         )
         .options(
             selectinload(TestResult.test_case),
@@ -84,7 +94,7 @@ def post_results(
     ):
         existing_results[existing.test_case_id] = existing
 
-    for result in request:
+    for result in results:
         test_case = get_or_create(
             db,
             TestCase,
@@ -135,5 +145,3 @@ def post_results(
         update_test_result_status_metric(test_execution, test_result, old_status)
         # Rules only ever add attachments, and may match the new status
         apply_test_result_attachment_rules(db, test_result)
-
-    db.commit()

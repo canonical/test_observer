@@ -103,7 +103,7 @@ def patch_test_execution(
         test_execution.ci_link = str(request.ci_link)
 
     if request.execution_metadata is not None:
-        added_metadata = _add_execution_metadata(test_execution, request.execution_metadata, db)
+        added_metadata = add_execution_metadata(test_execution, request.execution_metadata, db)
         update_execution_metadata_metric(test_execution, added_metadata)
 
     _set_test_execution_status(request, test_execution)
@@ -136,7 +136,7 @@ def _set_test_execution_status(request: TestExecutionsPatchRequest, test_executi
             test_execution.status = TestExecutionStatus.PASSED
 
 
-def _add_execution_metadata(
+def add_execution_metadata(
     test_execution: TestExecution,
     execution_metadata: ExecutionMetadata,
     db: Session,

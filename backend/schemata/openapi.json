@@ -1419,6 +1419,76 @@
         ]
       }
     },
+    "/v1/test-executions/{id}/junit": {
+      "post": {
+        "tags": [
+          "test-executions"
+        ],
+        "summary": "Upload JUnit",
+        "description": "Record the results and testsuite properties of a JUnit XML file.\n\nAccepts a `testsuites` or `testsuite` root, as written by pytest `--junitxml`. The XML\nis sent as the request body; the file is not stored. Results are merged per test case\nand the execution's other results are left alone.\n\nEach testcase becomes a test result: `name` is the test case name, `classname` the\ntemplate ID and the enclosing testsuite `name` the category. The status is FAILED\nwith a `failure` or `error`, otherwise SKIPPED with `skipped`, otherwise PASSED. The\n`message` attributes are joined as the comment and `system-out` as the io_log.\n\nEach testsuite `property` is added as execution metadata, verbatim: its name is the\ncategory and its `value` (or text) a value. A repeated name adds several values.\nTestcase properties are ignored.\n\nLimits: the XML is at most 32 MiB (413 otherwise); `comment` and `io_log` keep their\nlast 65536 and 262144 characters, with a truncation marker line; metadata names and\nvalues must be 1-200 characters. Anything truncated or skipped is reported in `warnings`.",
+        "operationId": "upload_junit_v1_test_executions__id__junit_post",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JUnitUploadResponse"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The JUnit XML is larger than 32 MiB"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/xml": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "application/xml",
+                "description": "JUnit XML document",
+                "title": "Body"
+              }
+            },
+            "text/xml": {
+              "schema": {
+                "type": "string",
+                "contentMediaType": "text/xml",
+                "description": "JUnit XML document",
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "x-permissions": [
+          "change_test"
+        ]
+      }
+    },
     "/v1/artefacts": {
       "post": {
         "tags": [
@@ -9075,6 +9145,57 @@
           "offset"
         ],
         "title": "IssuesGetResponse"
+      },
+      "JUnitUploadResponse": {
+        "properties": {
+          "test_results": {
+            "type": "integer",
+            "title": "Test Results"
+          },
+          "passed": {
+            "type": "integer",
+            "title": "Passed"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
+          "execution_metadata_categories": {
+            "type": "integer",
+            "title": "Execution Metadata Categories"
+          },
+          "execution_metadata_values": {
+            "type": "integer",
+            "title": "Execution Metadata Values"
+          },
+          "truncated": {
+            "type": "integer",
+            "title": "Truncated"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "test_results",
+          "passed",
+          "failed",
+          "skipped",
+          "execution_metadata_categories",
+          "execution_metadata_values",
+          "truncated",
+          "warnings"
+        ],
+        "title": "JUnitUploadResponse"
       },
       "MinimalIssueResponse": {
         "properties": {
