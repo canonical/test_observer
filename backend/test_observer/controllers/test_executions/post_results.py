@@ -70,7 +70,11 @@ def post_results(
     existing_results: dict[int, list[TestResult]] = defaultdict(list)
     for existing in db.scalars(
         select(TestResult)
-        .where(TestResult.test_execution_id == test_execution.id)
+        .join(TestCase)
+        .where(
+            TestResult.test_execution_id == test_execution.id,
+            TestCase.name.in_({result.name for result in request}),
+        )
         .options(selectinload(TestResult.test_case))
     ):
         existing_results[existing.test_case_id].append(existing)
