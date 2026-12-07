@@ -13,6 +13,7 @@
 # SPDX-FileCopyrightText: Copyright 2026 Canonical Ltd.
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from test_observer.common.metrics import (
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
         TestResult,
     )
 
+from test_observer.common.config import METRICS_INIT_ENABLED
 from test_observer.common.metrics_initializer import _get_cutoff_date
 from test_observer.data_access.models import TestExecution
 
@@ -72,8 +74,18 @@ def update_test_results_metric(
     _adjust_metadata_metric(test_execution, test_case.name, result.status.value, 1)
 
 
+_PROCESS_STARTED_AT = datetime.utcnow()
+
+
 def _is_counted_in_metrics(test_result: "TestResult") -> bool:
-    """Whether the gauges include the result; the initializer skips results older than its window."""
+    """
+    Whether the gauges include the result.
+
+    The initializer skips results older than its window, or all results
+    from before this process started when it is disabled.
+    """
+    if not METRICS_INIT_ENABLED and test_result.created_at <= _PROCESS_STARTED_AT:
+        return False
     cutoff = _get_cutoff_date()
     return cutoff is None or test_result.created_at > cutoff
 

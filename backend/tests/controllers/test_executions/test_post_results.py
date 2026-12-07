@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 from sqlalchemy.orm import Session
 
+from test_observer.common import metric_collectors
 from test_observer.common.config import METRICS_INIT_DAYS
 from test_observer.common.enums import Permission
 from test_observer.common.metric_collectors import _get_base_metric_labels
@@ -252,6 +253,22 @@ def test_replacing_a_result_older_than_the_metrics_window_does_not_decrement(
 
     # The initializer would not have counted the old result, so it must not go negative
     assert _gauge("test_observer_test_results", test_execution, "old", "PASSED") == start
+
+
+def test_replacing_a_result_from_before_startup_with_metrics_init_disabled_does_not_decrement(
+    test_client: TestClient, test_execution: TestExecution, db_session: Session, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(metric_collectors, "METRICS_INIT_ENABLED", False)
+    _post(test_client, test_execution, "uninitialised", "PASSED")
+    start = _gauge("test_observer_test_results", test_execution, "uninitialised", "PASSED")
+    [result] = test_execution.test_results
+    result.created_at = datetime.now() - timedelta(days=1)
+    db_session.commit()
+
+    _post(test_client, test_execution, "uninitialised", "PASSED")
+
+    # Nothing counted the old result, so only the replacement is added
+    assert _gauge("test_observer_test_results", test_execution, "uninitialised", "PASSED") == start + 1
 
 
 def test_apply_test_result_attachment_rules(

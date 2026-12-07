@@ -13,6 +13,8 @@
 # SPDX-FileCopyrightText: Copyright 2024 Canonical Ltd.
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from collections import defaultdict
+
 from fastapi import Depends, HTTPException, Security
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, selectinload
@@ -65,6 +67,14 @@ def post_results(
     if test_execution is None:
         raise HTTPException(status_code=404, detail="TestExecution not found")
 
+    existing_results: dict[int, list[TestResult]] = defaultdict(list)
+    for existing in db.scalars(
+        select(TestResult)
+        .where(TestResult.test_execution_id == test_execution.id)
+        .options(selectinload(TestResult.test_case))
+    ):
+        existing_results[existing.test_case_id].append(existing)
+
     for result in request:
         test_case = get_or_create(
             db,
@@ -84,13 +94,7 @@ def post_results(
         if result.template_id and test_case.template_id != result.template_id:
             test_case.template_id = result.template_id
 
-        replaced = db.scalars(
-            select(TestResult).where(
-                TestResult.test_execution_id == test_execution.id,
-                TestResult.test_case_id == test_case.id,
-            )
-        ).all()
-        for old_result in replaced:
+        for old_result in existing_results.pop(test_case.id, []):
             remove_test_result_metric(test_execution, old_result)
         db.execute(
             delete(TestResult).where(
@@ -109,6 +113,7 @@ def post_results(
 
         db.add(test_result)
         db.flush()
+        existing_results[test_case.id].append(test_result)
         apply_test_result_attachment_rules(db, test_result)
 
         update_test_results_metric(test_execution, test_case, result)
