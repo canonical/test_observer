@@ -19,6 +19,44 @@ Submit the results of the testing
 
 When you have the results of your testing, you can submit them to TO using a ``POST`` to the `test-results <https://test-observer-api.canonical.com/docs#/test-executions/post_results_v1_test_executions__id__test_results_post>`_ endpoint. This endpoint may be called multiple times in case you wanted to submit the results in batches.
 
+Submit the results as JUnit XML
+-------------------------------
+
+If your tests produce JUnit XML (for example ``pytest --junitxml=junit.xml``), you can upload the file instead of converting it to JSON. Send it as the body of a ``POST`` to ``/v1/test-executions/{id}/junit``. It needs the same permission as the ``test-results`` endpoint::
+
+    curl -X POST "$TEST_OBSERVER_API/v1/test-executions/$ID/junit" \
+        -H "Authorization: Bearer $TOKEN" \
+        -H "Content-Type: application/xml" \
+        --data-binary @junit.xml
+
+The file may have a ``<testsuites>`` or a ``<testsuite>`` root, and may contain several test suites. TO does not store the file. The results are merged per test case, so results already submitted for other test cases are kept, and uploading the same file again is safe. The response summarises what was recorded and lists any warnings.
+
+Each ``<testcase>`` becomes a test result:
+
+.. list-table::
+    :header-rows: 1
+
+    * - JUnit
+      - Test Observer
+    * - ``testcase`` ``name``
+      - Test case name
+    * - ``testcase`` ``classname``
+      - Template ID
+    * - ``testsuite`` ``name``
+      - Category
+    * - ``<failure>`` or ``<error>``; ``<skipped>``; neither
+      - ``FAILED``; ``SKIPPED``; ``PASSED``
+    * - ``message`` attributes of those elements, joined with commas
+      - Comment, keeping at most the last 65536 characters
+    * - ``<system-out>`` elements, joined with newlines
+      - IO log, keeping at most the last 262144 characters
+
+Text over a limit is truncated, with a ``[truncated N characters]`` line first, and reported in the warnings.
+
+Each ``<property>`` of a ``<testsuite>`` is added to the execution metadata as is: the property ``name`` is the metadata category and its ``value`` is a metadata value. JUnit properties map one name to one value, so repeat the property to give a category several values. Values are not decoded, so a JSON list is stored as one value. Names and values must be 1 to 200 characters; others are skipped with a warning. Properties of a ``<testcase>`` are ignored.
+
+A file without test cases is valid. It submits no results but still records the testsuite properties.
+
 Inform TO that testing has ended
 --------------------------------
 
