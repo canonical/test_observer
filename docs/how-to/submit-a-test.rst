@@ -53,7 +53,17 @@ Each ``<testcase>`` with a ``name`` becomes a test result (one without a name is
 
 Text over a limit is truncated, with a ``[truncated N characters]`` line first, and reported in the warnings. The upload itself must be at most 32 MiB; a larger body is rejected with HTTP 413 and nothing is recorded.
 
-Each ``<property>`` of a ``<testsuite>`` is added to the execution metadata as is: the property ``name`` is the metadata category and its ``value`` is a metadata value. JUnit properties map one name to one value, so repeat the property to give a category several values. Values are not decoded, so a JSON list is stored as one value. Names and values must be 1 to 200 characters; others are skipped with a warning. Properties of a ``<testcase>`` are ignored.
+Each ``<property>`` of a ``<testsuite>`` is added to the execution metadata as is: the property ``name`` is the metadata category and its ``value`` (or, without a ``value`` attribute, its text) is one metadata value. A property holds a single value, so repeat the property to give a category several values. Repeated identical values are stored once, and the values of a category are listed in the order first seen. For example::
+
+    <properties>
+        <property name="charm" value="postgresql-k8s"/>
+        <property name="charm" value="mysql-k8s"/>
+        <property name="charm:postgresql-k8s:revision" value="[495]"/>
+    </properties>
+
+adds ``charm`` with the values ``postgresql-k8s`` and ``mysql-k8s``, and ``charm:postgresql-k8s:revision`` with the single value ``[495]``. Values are not decoded, so a JSON list is stored as one value. Names and values must be 1 to 200 characters and not blank; others are skipped with a warning. Properties of a ``<testcase>`` are ignored.
+
+Metadata is only ever added: an upload never removes metadata already on the execution, whether it came from an earlier upload or from another endpoint.
 
 A file without test cases is valid. It submits no results but still records the testsuite properties.
 
