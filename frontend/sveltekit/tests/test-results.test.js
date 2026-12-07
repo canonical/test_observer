@@ -5139,7 +5139,7 @@ for (const action of ["Attach", "Detach", "Create", "Delete"]) {
       const secondWrite = harness.requests.filter(
         ({ options }) => options.method,
       )[1];
-      assert.ok(secondWrite?.options.body);
+      assert.ok(secondWrite.options.body);
       assert.deepEqual(JSON.parse(secondWrite.options.body), {
         test_execution_ids: [9999],
         priority: 0,
