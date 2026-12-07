@@ -132,10 +132,9 @@ def test_invalid_properties_and_testcases_are_skipped_with_warnings():
 
     assert parsed.execution_metadata == {}
     assert [(r.name, r.status) for r in parsed.test_results] == [
-        ("dup", TestResultStatus.PASSED),
         ("dup", TestResultStatus.FAILED),
     ]
-    assert len(parsed.warnings) == 6
+    assert len(parsed.warnings) == 6  # includes the duplicate
 
 
 def test_oversized_text_is_truncated_keeping_the_end():

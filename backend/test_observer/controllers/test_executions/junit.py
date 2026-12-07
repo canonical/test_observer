@@ -71,11 +71,13 @@ def parse_junit(content: bytes) -> ParsedJUnit:
         case other:
             raise JUnitParseError(f"Unexpected root element <{other}>, expected <testsuites> or <testsuite>")
 
-    seen: set[str] = set()
+    # A dict keeps the first-seen position of a name but the last occurrence's result.
+    unique: dict[str, TestResultRequest] = {}
     for result in parsed.test_results:
-        if result.name in seen:
+        if result.name in unique:
             parsed.warn(f"Duplicate test case {result.name!r}; the last occurrence wins")
-        seen.add(result.name)
+        unique[result.name] = result
+    parsed.test_results = list(unique.values())
     return parsed
 
 
