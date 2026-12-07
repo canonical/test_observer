@@ -536,7 +536,7 @@
             <p role="status">For this action, {override} from Search.</p>
           {/each}
         {/if}
-        {#if checking}<p role="status">Checking permissions…</p>{/if}
+        {#if checking && !busy}<p role="status">Checking permissions…</p>{/if}
         {#if !userStore.current && !checking}<Link href={loginUrl}>Log in</Link
           >{/if}
         <div class="rerun-scope">

@@ -574,6 +574,31 @@ void test("selected execution context retains cross-page IDs, prunes unselected 
   );
 });
 
+void test("an edit lock preserves row and header state without allowing selection writes", () => {
+  const { selection } = selected();
+  let editable = false;
+  let current = true;
+  const page = selection.page(
+    [11, 13],
+    () => current,
+    [],
+    () => editable,
+  );
+  assert.equal(page.enabled(), false);
+  assert.equal(page.isSelected(11), true);
+  assert.equal(page.headerState([11, 13]), "some");
+  page.toggle([11], false);
+  page.toggle([13], true);
+  page.clear();
+  assert.equal(page.headerState([11, 13]), "some");
+  editable = true;
+  page.toggle([13], true);
+  assert.equal(page.headerState([11, 13]), "all");
+  current = false;
+  assert.equal(page.enabled(), false);
+  assert.equal(page.headerState([11, 13]), "none");
+});
+
 void test("stale pages and stale queries cannot import context; all mode stores no enumerated execution IDs", () => {
   const { selection, page, query } = selected();
   let current = false;

@@ -4521,9 +4521,17 @@ for (const action of /** @type {const} */ (["Create", "Delete"])) {
     harness.resetApi();
     harness.resetAuth();
     harness.resetSearchUrl("http://localhost/test-results?artefacts=one");
-    harness.setAuthHandler(() => Promise.resolve("authenticated"), {
-      permissions: ["change_rerun_bulk"],
-    });
+    const pendingPermissions = deferred();
+    let delayPermissions = false;
+    harness.setAuthHandler(
+      async () => {
+        if (delayPermissions) await pendingPermissions.promise;
+        return "authenticated";
+      },
+      {
+        permissions: ["change_rerun_bulk"],
+      },
+    );
     const { FetchError } = harness;
     const method = action === "Create" ? "POST" : "DELETE";
     const pendingDenial = deferred();
@@ -4538,11 +4546,23 @@ for (const action of /** @type {const} */ (["Create", "Delete"])) {
       await settlePromises();
       clickButton(target, '[aria-label="Select all rows"]');
       await settlePromises();
+      const header = () =>
+        target
+          .querySelector('[aria-label="Select all rows"]')
+          ?.getAttribute("aria-checked");
+      const selectedRow = () =>
+        target
+          .querySelector('[aria-label="Select row"]')
+          ?.getAttribute("aria-checked");
+      assert.equal(header(), "true");
       await openBulkMenu(target);
       bulkButton(target, `${action} Rerun Requests…`).click();
       await settlePromises();
       const submit = bulkButton(target, `${action} rerun requests`);
       assert.equal(submit.disabled, false);
+      assert.equal(header(), "true");
+      assert.equal(selectedRow(), "true");
+      delayPermissions = true;
       submit.focus();
       submit.click();
       await settlePromises();
@@ -4551,8 +4571,17 @@ for (const action of /** @type {const} */ (["Create", "Delete"])) {
       assert.equal(bulkButton(target, "Cancel").disabled, true);
       assert.doesNotMatch(
         target.querySelector(".bulk-rerun-body")?.textContent ?? "",
-        /Submitting|in flight/,
+        /Submitting|in flight|Checking permissions/,
       );
+      assert.equal(header(), "true");
+      assert.equal(selectedRow(), "true");
+      assert.equal(
+        harness.requests.some(({ options }) => options.method === method),
+        false,
+      );
+      delayPermissions = false;
+      pendingPermissions.resolve(undefined);
+      await settlePromises();
       pendingDenial.reject(
         new FetchError("FetchError", 403, new Response(null, { status: 403 })),
       );
@@ -4586,6 +4615,8 @@ for (const action of /** @type {const} */ (["Create", "Delete"])) {
       assert.equal(submit.disabled, false);
       assert.ok(submit === browserWindow?.document.activeElement);
       assert.equal(writes().length, 1);
+      assert.equal(header(), "true");
+      assert.equal(selectedRow(), "true");
       allowed = true;
       submit.click();
       await settlePromises();

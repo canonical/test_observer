@@ -568,13 +568,12 @@
         currentResponse === owner &&
         datasetKey === key &&
         selection.query?.key === predicate?.key &&
-        !searchMoving &&
-        !reviewOpen &&
-        !bulkBusy,
+        !searchMoving,
       owner.test_results.map(({ test_result, test_execution }) => ({
         resultId: test_result.id,
         executionId: test_execution?.id,
       })),
+      () => !reviewOpen && !bulkBusy,
     );
     return {
       ids,

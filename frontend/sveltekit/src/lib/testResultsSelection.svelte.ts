@@ -103,11 +103,13 @@ export class TestResultsSelection {
   }
 
   /** A page-scoped capability. Callers revoke it on loading, navigation,
-   * errors or unmount, so retained DOM/API callbacks cannot touch a new page. */
+   * errors or unmount, so retained DOM/API callbacks cannot touch a new page.
+   * A temporary edit lock does not hide selection on the current page. */
   page(
     loadedIds: Iterable<number>,
     current: () => boolean,
     contexts: Iterable<ResultExecutionContext> = [],
+    editable = () => true,
   ) {
     const loaded = uniqueIds(loadedIds);
     const owner = this.query?.key;
@@ -118,12 +120,13 @@ export class TestResultsSelection {
         (item) => loaded.has(item.resultId) && positiveId(item.executionId),
       )
       .map(({ resultId, executionId }) => ({ resultId, executionId }));
-    const enabled = () => {
+    const isCurrent = () => {
       const currentKey = this.query?.key;
       return Boolean(
         owner && owner === currentKey && epoch === this.epoch && current(),
       );
     };
+    const enabled = () => isCurrent() && editable();
     const retainContext = () => {
       const byId = new Map(
         this.executions.map((item) => [item.resultId, item]),
@@ -136,7 +139,7 @@ export class TestResultsSelection {
       );
     };
     const isSelected = (id: number) =>
-      enabled() && loaded.has(id) && this.isSelected(id);
+      isCurrent() && loaded.has(id) && this.isSelected(id);
     const allLoadedSelected = () =>
       loaded.size > 0 && [...loaded].every(isSelected);
     const toggle = (ids: Iterable<number>, next: boolean) => {
