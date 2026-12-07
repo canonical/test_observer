@@ -65,7 +65,7 @@ adds ``charm`` with the values ``postgresql-k8s`` and ``mysql-k8s``, and ``charm
 
 Metadata is only ever added: an upload never removes metadata already on the execution, whether it came from an earlier upload or from another endpoint.
 
-A file without test cases is valid. It submits no results but still records the testsuite properties.
+A file without test cases is valid. It submits no results but still records the ``<testsuite>`` properties.
 
 Inform TO that testing has ended
 --------------------------------
