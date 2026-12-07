@@ -3046,6 +3046,7 @@ void test("applied filter chips reflect valid URL state across filter types", as
       chip.getAttribute("aria-label") === 'Open Family filter: ["snap","deb"]',
   );
   assert.ok(familyChip);
+  assert.ok(familyChip.matches("button.chip:not(.readonly)[type=button]"));
   assert.match(
     familyChip.textContent,
     /snap \+1/,

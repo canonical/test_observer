@@ -98,12 +98,12 @@ after(async () => {
   await browserWindow.happyDOM.abort();
 });
 
-void test("root load reports not found instead of redirecting", () => {
+void test("root load redirects to Search", () => {
   assert.ok(harness);
   const { loadRoot } = harness;
   assert.throws(() => loadRoot(/** @type {never} */ ({})), {
-    status: 404,
-    body: { status: 404, message: "Not found" },
+    status: 307,
+    location: "/test-results",
   });
 });
 
