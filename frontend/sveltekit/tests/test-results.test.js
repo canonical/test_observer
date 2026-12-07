@@ -4851,8 +4851,13 @@ for (const reopen of [false, true]) {
     harness.resetAuth();
     harness.resetSearchUrl("http://localhost/test-results?environments=lab");
     let apiUp = true;
+    const pendingRetry = deferred();
+    let delayRetry = false;
     harness.setAuthHandler(
-      () => Promise.resolve(apiUp ? "authenticated" : "unknown"),
+      async () => {
+        if (delayRetry) await pendingRetry.promise;
+        return apiUp ? "authenticated" : "unknown";
+      },
       { admin: true },
     );
     harness.setHandler((path) => {
@@ -4909,7 +4914,20 @@ for (const reopen of [false, true]) {
           true,
         );
         apiUp = true;
+        delayRetry = true;
         bulkButton(target, "Retry permission check").click();
+        await settlePromises();
+        assert.equal(
+          bulkButton(target, "Checking permissions…").disabled,
+          true,
+        );
+        assert.doesNotMatch(
+          target.querySelector(".attachment-rule-body [role=status]")
+            ?.textContent ?? "",
+          /Checking permissions/,
+        );
+        delayRetry = false;
+        pendingRetry.resolve(undefined);
         await settlePromises();
         assert.equal(writes().length, 0);
         await chooseIssue42(target);
@@ -4938,8 +4956,15 @@ for (const action of ["Attach", "Detach", "Create", "Delete"]) {
     harness.resetAuth();
     harness.resetSearchUrl("http://localhost/test-results?artefacts=one");
     let reserved = true;
+    let delayAuth = false;
+    const opening = deferred();
+    const submitting = deferred();
+    let pendingAuth = opening;
     harness.setAuthHandler(
-      () => Promise.resolve(reserved ? "authenticated" : "unknown"),
+      async () => {
+        if (delayAuth) await pendingAuth.promise;
+        return reserved ? "authenticated" : "unknown";
+      },
       { admin: true },
     );
     const pendingWrite = deferred();
@@ -4958,10 +4983,19 @@ for (const action of ["Attach", "Detach", "Create", "Delete"]) {
       clickButton(target, '[aria-label="Select row"]');
       await settlePromises();
       await openBulkMenu(target);
+      delayAuth = true;
       bulkButton(
         target,
         `${action}${isIssue ? " Issue" : " Rerun Requests"}…`,
       ).click();
+      await settlePromises();
+      const body = target.querySelector(
+        isIssue ? ".bulk-issue-body" : ".bulk-rerun-body",
+      );
+      assert.ok(body);
+      assert.doesNotMatch(body.textContent, /Checking permissions/);
+      delayAuth = false;
+      opening.resolve(undefined);
       await settlePromises();
       if (isIssue) await chooseIssue42(target);
       const submit = bulkButton(target, label);
@@ -4981,8 +5015,22 @@ for (const action of ["Attach", "Detach", "Create", "Delete"]) {
       assert.equal(writes(), 0);
 
       reserved = true;
+      pendingAuth = submitting;
+      delayAuth = true;
+      const chooseAnother = isIssue
+        ? bulkButton(target, "Choose another issue")
+        : null;
       submit.click();
       submit.click();
+      await settlePromises();
+      assert.doesNotMatch(body.textContent, /Checking permissions/);
+      assert.equal(writes(), 0);
+      if (chooseAnother) {
+        assert.equal(bulkButton(target, "Choose another issue"), chooseAnother);
+        assert.equal(chooseAnother.disabled, true);
+      }
+      delayAuth = false;
+      submitting.resolve(undefined);
       await settlePromises();
       assert.equal(writes(), 1);
       assert.equal(bulkButton(target, "Cancel").disabled, true);

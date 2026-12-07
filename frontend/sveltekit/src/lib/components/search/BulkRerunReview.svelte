@@ -73,6 +73,7 @@
   let acknowledged = $state(false);
   let permissions = $state.raw<BulkPermissions | null>(null);
   let checking = $state(false);
+  let retryingPermissions = $state(false);
   let authController: AbortController | undefined;
   let countController: AbortController | undefined;
   let countGeneration = 0;
@@ -330,6 +331,14 @@
     permissions = result;
     checking = false;
   }
+  async function retryPermissions() {
+    retryingPermissions = true;
+    try {
+      await refreshPermissions();
+    } finally {
+      retryingPermissions = false;
+    }
+  }
   export async function start(action: RerunOperation) {
     if (open || busy) return;
     const fresh = scope();
@@ -536,8 +545,8 @@
             <p role="status">For this action, {override} from Search.</p>
           {/each}
         {/if}
-        {#if checking && !busy}<p role="status">Checking permissions…</p>{/if}
-        {#if !userStore.current && !checking}<Link href={loginUrl}>Log in</Link
+        {#if permissions?.status === "unauthenticated"}<Link href={loginUrl}
+            >Log in</Link
           >{/if}
         <div class="rerun-scope">
           {#if target?.kind === "explicit" && ids?.ok}
@@ -574,7 +583,7 @@
                     onclick={inspectMatches}
                     onauxclick={inspectMatches}
                     >View matching results (opens in a new tab)</Link
-                  >{:else if counting}<span
+                  >{:else}<span
                     class="matching-link-placeholder"
                     aria-hidden="true"
                     >View matching results (opens in a new tab)</span
@@ -625,9 +634,14 @@
         {/if}
       </Modal.Content.Body>
       <Modal.Content.Footer>
-        {#if !busy && !checking && !message && !invalidated && !terminal && permissions?.status === "unknown" && !canSubmit}
-          <Button type="button" onclick={() => void refreshPermissions()}
-            >Retry permission check</Button
+        {#if !busy && !message && !invalidated && !terminal && (retryingPermissions || (!checking && permissions?.status === "unknown" && !canSubmit))}
+          <Button
+            type="button"
+            disabled={retryingPermissions}
+            onclick={retryPermissions}
+            >{retryingPermissions
+              ? "Checking permissions…"
+              : "Retry permission check"}</Button
           >
         {/if}
         <Button

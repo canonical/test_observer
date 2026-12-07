@@ -82,6 +82,7 @@
   let cancelButton = $state<HTMLButtonElement>();
   let permissions = $state.raw<BulkPermissions | null>(null);
   let checking = $state(false);
+  let retryingPermissions = $state(false);
   let authController: AbortController | undefined;
   let live = true;
   let open = $state(false);
@@ -238,6 +239,15 @@
       panel.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
   }
 
+  async function retryPermissions() {
+    retryingPermissions = true;
+    try {
+      await refreshPermissions();
+    } finally {
+      retryingPermissions = false;
+    }
+  }
+
   $effect.pre(() => {
     if (open) currentScope();
     // Keep busy/close/navigation protection until the in-flight request settles,
@@ -334,6 +344,7 @@
   ) {
     message = "";
     let mutationStarted = false;
+    let resolvedIssue: PickedIssue | undefined;
     try {
       await refreshPermissions();
       if (!currentScope()) {
@@ -374,7 +385,7 @@
           }),
         );
         if (!live) return;
-        retainedIssue = issue;
+        resolvedIssue = issue;
         if (!currentScope()) {
           status = "invalidated";
           return;
@@ -393,7 +404,7 @@
       }
       for (const gate of [attachmentPermission(), lookupPermission()]) {
         if (!gate.ok) {
-          status = retainedIssue ? "partial" : "error";
+          status = retainedIssue || resolvedIssue ? "partial" : "error";
           message = canRetryPermissionCheck
             ? "Could not verify permissions. Check that the API is available and try again."
             : gate.reason;
@@ -431,9 +442,11 @@
         status = "invalidated";
         message = detail;
       } else {
-        status = retainedIssue ? "partial" : "error";
-        message = `${retainedIssue ? "The issue was created or found, but attachment did not complete. Retrying explicitly uses this same issue ID, never creates it again. " : ""}${detail}`;
+        status = retainedIssue || resolvedIssue ? "partial" : "error";
+        message = `${retainedIssue || resolvedIssue ? "The issue was created or found, but attachment did not complete. Retrying explicitly uses this same issue ID, never creates it again. " : ""}${detail}`;
       }
+    } finally {
+      if (live && open && resolvedIssue) retainedIssue = resolvedIssue;
     }
   }
 
@@ -629,8 +642,8 @@
             {/if}
           </p>
         {/if}
-        {#if checking}<p role="status">Checking permissions…</p>{/if}
-        {#if !userStore.current && !checking}<Link href={loginUrl}>Log in</Link
+        {#if permissions?.status === "unauthenticated"}<Link href={loginUrl}
+            >Log in</Link
           >{/if}
         {#if retainedIssue}<p role="status">
             <strong>Issue #{retainedIssue.id} was created or found.</strong>
@@ -648,18 +661,24 @@
               it.
             </p>
           {/if}
-          {#if !retainedIssue && !busy && !invalid && status !== "unknown"}<Button
+          {#if !retainedIssue && !invalid && status !== "unknown"}<Button
               type="button"
               density="dense"
+              disabled={busy}
               onclick={() => {
                 choice = null;
                 message = "";
                 status = "review";
               }}>Choose another issue</Button
             >{/if}
-        {:else if !busy && !invalid && status !== "unknown" && !checking && canRetryPermissionCheck}
-          <Button type="button" onclick={() => void refreshPermissions()}
-            >Retry permission check</Button
+        {:else if !busy && !invalid && status !== "unknown" && (retryingPermissions || canRetryPermissionCheck)}
+          <Button
+            type="button"
+            disabled={retryingPermissions}
+            onclick={retryPermissions}
+            >{retryingPermissions
+              ? "Checking permissions…"
+              : "Retry permission check"}</Button
           >
         {:else if open && !busy && !invalid && status !== "unknown" && !checking && lookup.ok}
           <BulkIssuePicker

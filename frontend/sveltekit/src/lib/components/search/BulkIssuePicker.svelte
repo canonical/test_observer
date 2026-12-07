@@ -80,17 +80,22 @@
     suggestionsFailed = false;
     resolving = false;
     status = "";
+    let progressTimer: ReturnType<typeof setTimeout> | undefined;
     const timer =
       permission.ok && text.length >= 2 && !/^https?:|^\//i.test(text)
         ? setTimeout(() => {
-            status = "Loading suggestions…";
+            progressTimer = setTimeout(() => {
+              if (current()) status = "Loading suggestions…";
+            }, 300);
             void suggestIssues(text, controller.signal).then(
               (items) => {
+                clearTimeout(progressTimer);
                 if (!current()) return;
                 options = items;
                 status = items.length ? "" : "No matching issues.";
               },
               (cause: unknown) => {
+                clearTimeout(progressTimer);
                 if (current())
                   void issueRequestError(cause).then((message) => {
                     if (current()) {
@@ -105,6 +110,7 @@
         : undefined;
     return () => {
       clearTimeout(timer);
+      clearTimeout(progressTimer);
       controller.abort();
     };
   });
@@ -186,7 +192,7 @@
       ? "Search for an issue or paste an issue link."
       : "Search for an existing issue or enter its Test Observer ID."}
   </p>
-  <p role="status">{status}</p>
+  <p class="suggestion-status" role="status">{status}</p>
   <ul class="issue-options" aria-label="Issue suggestions">
     {#each options as item (item.id)}<li>
         <Button
@@ -267,6 +273,9 @@
   }
   p {
     font-size: 0.875rem;
+  }
+  .suggestion-status {
+    min-block-size: 1.5em;
   }
   :global(.bulk-issue-review .text-input) {
     width: 100%;

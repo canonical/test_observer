@@ -68,6 +68,7 @@
   });
   const busy = $derived(submission.busy);
   let checking = $state(false);
+  let retryingPermissions = $state(false);
   let invalidated = $state(false);
   let terminal = $state(false);
   let error = $state("");
@@ -200,6 +201,14 @@
     if (!currentScope()) return;
     reviewedUser = userStore.current?.id ?? null;
     permissions = result;
+  }
+  async function retryPermissions() {
+    retryingPermissions = true;
+    try {
+      await refreshPermissions();
+    } finally {
+      retryingPermissions = false;
+    }
   }
   async function start() {
     if (open || busy || blocked) return;
@@ -412,9 +421,8 @@
           <strong>Note:</strong> This rule uses the applied filters and also matches
           future results. Row selection and grid filters don’t limit it.
         </p>
-        {#if !busy && checking}<p role="status">Checking permissions…</p>{/if}
-        {#if !checking && permissions?.status !== "unknown" && !userStore.current}<Link
-            href={loginUrl}>Log in</Link
+        {#if permissions?.status === "unauthenticated"}<Link href={loginUrl}
+            >Log in</Link
           >{/if}
         {#if retainedIssue}<p role="status">
             <strong>Issue #{retainedIssue.id} was created or found.</strong>
@@ -441,9 +449,15 @@
                 choice = null;
               }}>Choose another issue</Button
             >{/if}
-        {:else if canRetryPermissionCheck}
-          <Button type="button" onclick={() => void refreshPermissions()}>
-            Retry permission check
+        {:else if !invalidated && (retryingPermissions || canRetryPermissionCheck)}
+          <Button
+            type="button"
+            disabled={retryingPermissions}
+            onclick={retryPermissions}
+          >
+            {retryingPermissions
+              ? "Checking permissions…"
+              : "Retry permission check"}
           </Button>
         {:else if !busy && !checking && !terminal && !invalidated && lookupPermission.ok}
           <BulkIssuePicker
