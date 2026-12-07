@@ -3702,6 +3702,102 @@ void test("selection spans server pages, header is tri-state, and reapply and Cl
   }
 });
 
+for (const mode of ["explicit", "all matches with an exclusion"]) {
+  void test(`retry after a page failure clears ${mode} selection before reloading`, async () => {
+    assert.ok(harness);
+    harness.resetApi();
+    harness.resetAuth();
+    harness.resetSearchUrl(
+      "http://localhost/test-results?page=1&page_size=25&artefacts=one",
+    );
+    harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+      admin: true,
+    });
+    const pendingRetry = deferred();
+    let searchRequests = 0;
+    harness.setHandler((path, options) => {
+      if (options.method) return Promise.resolve(null);
+      if (++searchRequests === 2) return Promise.reject(new Error("Offline"));
+      if (searchRequests === 3) return pendingRetry.promise;
+      return Promise.resolve(
+        makePage(makeRows(27, 25, 0), { limit: 25, count: 27 }),
+      );
+    });
+    const { component, target } = mountInDocument();
+    try {
+      await settlePromises();
+      if (mode === "explicit") {
+        clickButton(target, '[aria-label="Select row"]');
+      } else {
+        clickButton(target, '[aria-label="Select all rows"]');
+        await settlePromises();
+        bulkButton(target, "Select all 27 matches").click();
+        await settlePromises();
+        clickButton(target, '[aria-label="Select row"]');
+      }
+      await settlePromises();
+      assert.match(
+        target.querySelector(".selection-actions")?.textContent ?? "",
+        mode === "explicit" ? /1 selected/ : /26 selected.*1 excluded/,
+      );
+      clickButton(target, '[aria-label="Next page"]');
+      await settlePromises();
+      assert.ok(target.querySelector(".retry-button"));
+      await openBulkMenu(target);
+      assert.equal(bulkButton(target, "Create Rerun Requests…").disabled, true);
+
+      clickButton(target, ".retry-button");
+      await settlePromises();
+      assert.equal(searchRequests, 3);
+      assert.equal(bulkButton(target, "Bulk actions").disabled, true);
+      assert.doesNotMatch(
+        target.querySelector(".selection-actions")?.textContent ?? "",
+        /selected|excluded/,
+      );
+
+      // A selected result can move onto this page with a different execution.
+      const refreshed = makeRow(27, "refreshed-row");
+      refreshed.test_execution.id = 9999;
+      pendingRetry.resolve(
+        makePage([refreshed, makeRow(99, "new-row")], {
+          offset: 25,
+          limit: 25,
+          count: 27,
+        }),
+      );
+      await settlePromises();
+      assert.match(target.textContent, /refreshed-row/);
+      assert.equal(bulkButton(target, "Bulk actions").disabled, true);
+      assert.equal(
+        target
+          .querySelector('[aria-label="Select row"]')
+          ?.getAttribute("aria-checked"),
+        "false",
+      );
+      assert.equal(
+        harness.requests.filter(({ options }) => options.method).length,
+        0,
+      );
+
+      clickButton(target, '[aria-label="Select row"]');
+      await settlePromises();
+      await openBulkMenu(target);
+      bulkButton(target, "Create Rerun Requests…").click();
+      await settlePromises();
+      bulkButton(target, "Create rerun requests").click();
+      await settlePromises();
+      const write = harness.requests.find(({ options }) => options.method);
+      assert.ok(write?.options.body);
+      assert.deepEqual(JSON.parse(write.options.body), {
+        test_execution_ids: [9999],
+        priority: 0,
+      });
+    } finally {
+      await unmountFromDocument(component, target);
+    }
+  });
+}
+
 void test("all-matches exclusions expose disabled reasons and never send a broadened mutation", async () => {
   assert.ok(harness);
   harness.resetApi();
@@ -4370,6 +4466,82 @@ void test("rerun count preview failure stays in the error modal", async () => {
   }
 });
 
+for (const { operation, searchCount, previewCount } of [
+  { operation: "Create", searchCount: 40, previewCount: 50 },
+  { operation: "Create", searchCount: 40, previewCount: 51 },
+  { operation: "Delete", searchCount: 60, previewCount: 50 },
+  { operation: "Delete", searchCount: 60, previewCount: 51 },
+]) {
+  void test(`${operation} query rerun confirms based on ${previewCount} eligible results, not ${searchCount} Search results`, async () => {
+    assert.ok(harness);
+    harness.resetApi();
+    harness.resetAuth();
+    harness.resetSearchUrl(
+      "http://localhost/test-results?page_size=25&artefacts=one&execution_is_latest=false&rerun_is_requested=true",
+    );
+    harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+      admin: true,
+    });
+    const pendingPreview = deferred();
+    harness.setHandler((path, options) => {
+      if (options.method) return Promise.resolve(null);
+      if (path.startsWith("test-results?")) return pendingPreview.promise;
+      return Promise.resolve(
+        makePage(makeRows(searchCount, 25, 0), {
+          limit: 25,
+          count: searchCount,
+        }),
+      );
+    });
+    const { component, target } = mountInDocument();
+    try {
+      await settlePromises();
+      clickButton(target, '[aria-label="Select all rows"]');
+      await settlePromises();
+      bulkButton(target, `Select all ${searchCount} matches`).click();
+      await settlePromises();
+      await openBulkMenu(target);
+      bulkButton(target, `${operation} Rerun Requests…`).click();
+      await settlePromises();
+      const review = target.querySelector("dialog.bulk-rerun-review[open]");
+      assert.ok(review);
+      const submit = bulkButton(target, `${operation} rerun requests`);
+      assert.equal(submit.disabled, true);
+      submit.click();
+      assert.equal(
+        harness.requests.filter(({ options }) => options.method).length,
+        0,
+      );
+      pendingPreview.resolve({ count: previewCount });
+      await settlePromises();
+      assert.match(
+        review.textContent,
+        new RegExp(
+          `${searchCount} Search results\\s+→\\s+${previewCount} eligible results`,
+        ),
+      );
+      const confirmation = review.querySelector(
+        '.acknowledgment input[type="checkbox"]',
+      );
+      assert.equal(Boolean(confirmation), previewCount > 50);
+      assert.equal(submit.disabled, previewCount > 50);
+      if (confirmation) {
+        clickButton(review, '.acknowledgment input[type="checkbox"]');
+        await settlePromises();
+        assert.equal(submit.disabled, false);
+      }
+      submit.click();
+      await settlePromises();
+      assert.equal(
+        harness.requests.filter(({ options }) => options.method).length,
+        1,
+      );
+    } finally {
+      await unmountFromDocument(component, target);
+    }
+  });
+}
+
 void test("all-matches rerun uses the same Flutter overrides for preview, link and submission", async () => {
   assert.ok(harness);
   harness.resetApi();
@@ -4386,7 +4558,7 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
       return new URL(path, url).searchParams.get("execution_is_latest") ===
         "false"
         ? updatedPreview.promise
-        : Promise.resolve({ count: 20 });
+        : Promise.resolve({ count: 60 });
     }
     if (path.startsWith("test-executions/reruns")) return Promise.resolve(null);
     return Promise.resolve(
@@ -4428,7 +4600,7 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
     const scope = review.querySelector(".rerun-scope");
     assert.ok(scope);
     assert.match(scope.textContent, /51 Search results\s+→\s+Counting…/);
-    assert.doesNotMatch(scope.textContent, /20 eligible results/);
+    assert.doesNotMatch(scope.textContent, /60 eligible results/);
     assert.match(
       scope.textContent,
       /Only groups without a rerun request qualify/,
@@ -4437,17 +4609,15 @@ void test("all-matches rerun uses the same Flutter overrides for preview, link a
       scope.querySelector('.matching-link-placeholder[aria-hidden="true"]'),
     );
     assert.ok(!scope.querySelector("a"));
-    const checkbox = scope.querySelector(confirmation);
-    assert.ok(checkbox?.hasAttribute("disabled"));
+    assert.ok(!scope.querySelector(confirmation));
     assert.equal(submit.disabled, true);
-    updatedPreview.resolve({ count: 10 });
+    updatedPreview.resolve({ count: 55 });
     await settlePromises();
-    assert.ok(scope.querySelector(confirmation) === checkbox);
     assert.ok(!scope.querySelector(`${confirmation}:checked`));
     assert.doesNotMatch(review.textContent, /Latest only replaces Older only/);
     assert.match(
       review.querySelector(".rerun-scope")?.textContent ?? "",
-      /51 Search results\s+→ 10\s+eligible results/,
+      /51 Search results\s+→ 55\s+eligible results/,
     );
     const preview = harness.requests
       .filter(({ path }) => path.startsWith("test-results?"))

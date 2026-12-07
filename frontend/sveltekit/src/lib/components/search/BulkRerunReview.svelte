@@ -164,11 +164,9 @@
         ? preview.count
         : null,
   );
-  const needsAcknowledgment = $derived(
-    (target?.kind === "query"
-      ? target.count
-      : (target?.resultIds.length ?? 0)) > 50,
-  );
+  // Query overrides can broaden the original Search scope; use the current
+  // effective preview, while explicit selections count selected result IDs.
+  const needsAcknowledgment = $derived((count ?? 0) > 50);
   const counting = $derived(
     target?.kind === "query" &&
       plan?.ok &&

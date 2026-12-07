@@ -1018,6 +1018,8 @@
   function retry() {
     // Without a family list the page stays fail-closed, so reload the list too.
     if (data.familyNamesError) void refreshFamilies();
+    // The retried dataset may differ even when its predicate is unchanged.
+    selection.clear();
     resultsFailure = null;
     retryGeneration += 1;
   }
