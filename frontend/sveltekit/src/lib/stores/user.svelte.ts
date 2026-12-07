@@ -34,7 +34,16 @@ class UserStore {
   // fail-closed value exposed while a refresh is pending. A later overlapping
   // refresh must not mistake that temporary value for the settled baseline.
   private settledSessionConfirmedAdmin = false;
-  private refreshGeneration = 0;
+  private refreshGeneration = $state(0);
+  private sessionGeneration = $state(0);
+
+  get authorizationVersion(): number {
+    return this.refreshGeneration;
+  }
+
+  get sessionVersion(): number {
+    return this.sessionGeneration;
+  }
 
   get isConfirmedAdmin(): boolean {
     return Boolean(this.sessionConfirmedAdmin && this.current?.is_admin);
@@ -78,10 +87,13 @@ class UserStore {
       return "unknown";
     }
     if (result.status === "authenticated") {
+      if (JSON.stringify(this.current) !== JSON.stringify(result.user))
+        ++this.sessionGeneration;
       this.current = result.user;
       this.sessionConfirmedAdmin = result.user.is_admin;
       this.settledSessionConfirmedAdmin = result.user.is_admin;
     } else if (result.status === "unauthenticated") {
+      if (this.current !== null) ++this.sessionGeneration;
       this.current = null;
       this.settledSessionConfirmedAdmin = false;
     } else {

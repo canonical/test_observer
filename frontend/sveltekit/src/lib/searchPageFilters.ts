@@ -51,6 +51,18 @@ export interface ParsedSearchFilters {
   problems: string[];
 }
 
+export const SEARCH_FILTER_KEYS = [
+  ...SEARCH_FILTER_LIST_KEYS,
+  "artefact_is_archived",
+  "rerun_is_requested",
+  "execution_is_latest",
+  "issues",
+  "reviewer_ids",
+  "execution_metadata",
+  "from_date",
+  "until_date",
+] as const satisfies readonly (keyof SearchFilters)[];
+
 export const SEARCH_RESULT_STATUSES = ["PASSED", "FAILED", "SKIPPED"] as const;
 const RESULT_STATUSES = new Set<string>(SEARCH_RESULT_STATUSES);
 const EXECUTION_STATUSES = new Set<TestExecutionStatus>([
@@ -415,7 +427,7 @@ function decodeMetadataPart(value: string): string {
   );
 }
 
-function validateMetadataPart(value: string): void {
+export function validateMetadataPart(value: string): void {
   const length = Array.from(value).length;
   if (length < 1 || length > 200) {
     throw new Error(
