@@ -35,7 +35,8 @@ def upgrade() -> None:
     # CREATE INDEX CONCURRENTLY does not work through alembic's autocommit_block
     # with the pg8000 driver, so do it all in one transaction. Blocking writes
     # while deduplicating and indexing keeps new duplicates from slipping in.
-    op.execute("LOCK TABLE test_result IN SHARE ROW EXCLUSIVE MODE")
+    # Attachments are locked too, so none can be added to a row about to be deleted.
+    op.execute("LOCK TABLE test_result, issue_test_result_attachment IN SHARE ROW EXCLUSIVE MODE")
 
     # Keep the newest row of each duplicated group. Issue attachments of the
     # older rows move to it, unless it already has an attachment to that issue.
