@@ -9,6 +9,7 @@ export type BulkPermissionAction =
   | "rerun"
   | "attachmentRule"
   | "createIssue"
+  | "autoRerun"
   | "lookupIssue";
 export interface BulkPermissions {
   readonly status: AuthStatus;
@@ -61,6 +62,9 @@ export async function refreshBulkPermissions(
           break;
         case "createIssue":
           required.push("change_issue");
+          break;
+        case "autoRerun":
+          required.push("change_issue", "change_auto_rerun");
           break;
         case "lookupIssue":
           required.push("view_issue");
