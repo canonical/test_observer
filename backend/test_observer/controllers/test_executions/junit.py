@@ -92,15 +92,16 @@ def _children(element: Element, name: str) -> list[Element]:
 def _parse_testsuite(suite: Element, parsed: ParsedJUnit) -> None:
     category = suite.get("name", "")
 
-    for properties in _children(suite, "properties"):
-        for prop in _children(properties, "property"):
-            _add_metadata(prop, parsed)
-
-    for testcase in _children(suite, "testcase"):
-        _parse_testcase(testcase, category, parsed)
-
-    for nested in _children(suite, "testsuite"):
-        _parse_testsuite(nested, parsed)
+    # Visit children in document order so that, with duplicate names, the last one in the file wins
+    for child in suite:
+        match _local_name(child):
+            case "properties":
+                for prop in _children(child, "property"):
+                    _add_metadata(prop, parsed)
+            case "testcase":
+                _parse_testcase(child, category, parsed)
+            case "testsuite":
+                _parse_testsuite(child, parsed)
 
 
 def _add_metadata(prop: Element, parsed: ParsedJUnit) -> None:

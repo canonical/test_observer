@@ -90,6 +90,17 @@ def test_multiple_suites_and_nested_suites():
     assert parsed.execution_metadata == {"k": ["v", "w"]}
 
 
+def test_duplicate_across_nested_suites_keeps_the_last_in_document_order():
+    parsed = parse_junit(
+        b"""<testsuite>
+          <testsuite name="inner"><testcase name="t"/></testsuite>
+          <testcase name="t"><failure/></testcase>
+        </testsuite>"""
+    )
+
+    assert [(r.name, r.category, r.status) for r in parsed.test_results] == [("t", "", TestResultStatus.FAILED)]
+
+
 def test_testcase_properties_are_ignored():
     parsed = parse_junit(
         b'<testsuite><testcase name="t"><properties><property name="k" value="v"/></properties></testcase></testsuite>'
