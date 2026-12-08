@@ -121,9 +121,10 @@ def upload_junit(
     # Attach the metadata first so attachment rules matching on it apply to the new results
     execution_metadata = ExecutionMetadata(parsed.execution_metadata)
     added_metadata = add_execution_metadata(test_execution, execution_metadata, db)
-    update_execution_metadata_metric(test_execution, added_metadata)
-    # The metadata inserts leave the loaded relationship stale
-    db.expire(test_execution, ["execution_metadata"])
+    if added_metadata.to_rows():
+        update_execution_metadata_metric(test_execution, added_metadata)
+        # The metadata inserts leave the loaded relationship stale
+        db.expire(test_execution, ["execution_metadata"])
 
     upsert_test_results(db, test_execution, parsed.test_results)
 
