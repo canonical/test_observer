@@ -8,7 +8,7 @@ import { build } from "vite";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { Window } from "happy-dom";
 
-/** @typedef {{ signal?: AbortSignal }} RequestOptions */
+/** @typedef {import("./test-results-api.js").RequestOptions} RequestOptions */
 /** @typedef {{ path: string; options: RequestOptions }} TestRequest */
 /** @typedef {(path: string, options: RequestOptions) => Promise<unknown>} ApiHandler */
 /** @typedef {import("../src/lib/types/test-results-search-page").TestResultSearchPageRow} SearchPageRow */
@@ -22,7 +22,7 @@ import { Window } from "happy-dom";
  * @property {() => void} resetApi
  * @property {() => void} resetAuth
  * @property {() => void} restoreAuthFetch
- * @property {(handler: (fetcher: typeof fetch) => Promise<"authenticated" | "unauthenticated" | "unknown">) => void} setAuthHandler
+ * @property {typeof import("./test-results-user.js").setAuthHandler} setAuthHandler
  * @property {string[]} authChecks
  * @property {typeof import("../src/lib/stores/user.svelte").userStore} userStore
  * @property {typeof import("./test-results-api.js").FetchError} FetchError
@@ -76,10 +76,10 @@ before(async () => {
               },
               load(id) {
                 if (id === "\0test:$app/state") {
-                  return `export { page } from ${JSON.stringify(resolve("tests/test-results-runtime.svelte.js"))};`;
+                  return `export { navigating, page } from ${JSON.stringify(resolve("tests/test-results-runtime.svelte.js"))};`;
                 }
                 if (id === "\0test:$app/navigation") {
-                  return `export { testGoto as goto, testInvalidate as invalidate } from ${JSON.stringify(resolve("tests/test-results-runtime.svelte.js"))};`;
+                  return `export { testGoto as goto, testInvalidate as invalidate, testBeforeNavigate as beforeNavigate } from ${JSON.stringify(resolve("tests/test-results-runtime.svelte.js"))};`;
                 }
                 if (id === "\0test:$app/paths") {
                   return `export { testResolve as resolve } from ${JSON.stringify(resolve("tests/test-results-runtime.svelte.js"))};`;
@@ -110,6 +110,7 @@ before(async () => {
   browserWindow = new Window({ url: "http://localhost/test-results" });
   for (const name of [
     "window",
+    "CSS",
     "document",
     "navigator",
     "customElements",
@@ -118,6 +119,7 @@ before(async () => {
     "Node",
     "Element",
     "HTMLElement",
+    "HTMLButtonElement",
     "HTMLMediaElement",
     "HTMLDialogElement",
     "Event",
@@ -3575,4 +3577,436 @@ void test("a cancelled superseded Search session check cannot replace a newer se
   assert.equal(await earlierRefresh, "unknown");
   assert.deepEqual(harness.userStore.current, admin);
   assert.equal(harness.userStore.isConfirmedAdmin, true);
+});
+/** @typedef {ReturnType<typeof mountInDocument>["target"]} PageTarget */
+/** @param {PageTarget} target @param {string} label */
+function bulkButton(target, label) {
+  const button = [...target.querySelectorAll("button")].find(
+    (node) =>
+      !node.closest("dialog:not([open])") && node.textContent.trim() === label,
+  );
+  assert.ok(button, `Expected a visible ${label} button`);
+  return button;
+}
+
+/** Happy DOM doesn't implement the Popover top layer. Drive the real component's
+ * beforetoggle handler and leave actual top-layer behavior to browser QA.
+ * @param {PageTarget} target
+/** @param {PageTarget} target @param {string} message */
+function assertBulkSuccess(target, message) {
+  const toasts = target.querySelectorAll(".bulk-success-toast");
+  assert.equal(toasts.length, 1);
+  assert.equal(toasts[0].textContent, message);
+  assert.equal(toasts[0].parentElement?.getAttribute("role"), "status");
+  assert.equal(target.querySelector(".bulk-message"), null);
+}
+
+/** @param {PageTarget} target @param {string} [reference] */
+async function chooseIssue42(target, reference = "/custom/base/issues/42") {
+  const field = target.querySelector('dialog[open] [name="bulk-issue"]');
+  assert.ok(field);
+  /** @type {HTMLInputElement} */ (/** @type {unknown} */ (field)).value =
+    reference;
+  dispatchBrowserEvent(field, "input");
+  await settlePromises();
+  bulkButton(target, "Use issue reference").click();
+  await settlePromises();
+}
+
+void test("attachment rule on a compatible zero-result applied query persists independently of selection", async () => {
+  assert.ok(harness);
+  assert.ok(browserWindow);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl(
+    "http://localhost/test-results?environments=lab&artefact_stages=",
+  );
+  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+    admin: true,
+  });
+  const pendingRule = deferred();
+  harness.setHandler((path, options) => {
+    if (path === "issues/42")
+      return Promise.resolve({
+        id: 42,
+        attachment_rules: [{ id: 12, enabled: true }],
+      });
+    if (path === "issues/42/attachment-rules" && options.method === "POST")
+      return pendingRule.promise;
+    return Promise.resolve(makePage([]));
+  });
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    assert.equal(target.querySelector('[aria-label="Bulk actions"]'), null);
+    const rule = bulkButton(target, "Create Attachment Rule…");
+    rule.click();
+    await settlePromises();
+    const review = target.querySelector("dialog.attachment-rule-review[open]");
+    assert.ok(review);
+    const note = review.querySelector("p strong");
+    assert.equal(note?.textContent, "Note:");
+    assert.match(
+      note.parentElement?.textContent ?? "",
+      /also matches\s+future results/,
+    );
+    assert.match(
+      review.textContent,
+      /Use issue reference[\s\S]*Applied filters/,
+    );
+    assert.match(
+      target.querySelector(".issue-reference-help")?.textContent ?? "",
+      /GitHub:.*Jira:.*Launchpad:/s,
+    );
+    assert.equal(
+      target.querySelector(".attachment-rule-review dd")?.textContent.trim(),
+      "(empty stage)",
+    );
+    await chooseIssue42(target);
+    bulkButton(target, "Create attachment rule").click();
+    await settlePromises();
+    assert.equal(bulkButton(target, "Submitting…").disabled, true);
+    assert.equal(bulkButton(target, "Cancel").disabled, true);
+    assert.doesNotMatch(
+      review.querySelector(".attachment-rule-body")?.textContent ?? "",
+      /Submitting|in flight/,
+    );
+    assert.equal(target.querySelector(".bulk-success-toast"), null);
+    pendingRule.resolve({ id: 12, enabled: true });
+    await settlePromises();
+    const mutation = harness.requests.find(
+      ({ options }) => options.method === "POST",
+    );
+    assert.ok(mutation?.options.body);
+    assert.deepEqual(JSON.parse(mutation.options.body), {
+      enabled: true,
+      artefact_stages: [""],
+      environment_names: ["lab"],
+    });
+    assert.equal(mutation.path, "issues/42/attachment-rules");
+    assert.equal(
+      harness.requests.filter(({ path }) =>
+        path.startsWith("test-results/search-page?"),
+      ).length,
+      1,
+    );
+    assert.equal(
+      target.querySelector("dialog.attachment-rule-review[open]"),
+      null,
+    );
+    assert.equal(browserWindow.document.activeElement, rule);
+    assert.equal(target.querySelector("dialog.error-dialog"), null);
+    assertBulkSuccess(
+      target,
+      "Enabled attachment rule #12 created for issue #42.",
+    );
+  } finally {
+    await unmountFromDocument(component, target);
+  }
+});
+
+void test("attachment rule picker allows existing issues without issue creation permission", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl(
+    "http://localhost/test-results?artefacts=one&artefacts=two%2C%20candidate",
+  );
+  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+    permissions: ["view_issue", "change_attachment_rule"],
+  });
+  harness.setHandler((path) =>
+    Promise.resolve(
+      path === "issues/42"
+        ? { id: 42, title: "Local issue" }
+        : path.startsWith("issues?")
+          ? { issues: [] }
+          : makePage([]),
+    ),
+  );
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    bulkButton(target, "Create Attachment Rule…").click();
+    await settlePromises();
+    assert.deepEqual(
+      [...target.querySelectorAll(".criterion-values li")].map((item) =>
+        item.textContent.trim(),
+      ),
+      ["one", "two, candidate"],
+    );
+    const help = target.querySelector(".issue-reference-help");
+    assert.match(help?.textContent ?? "", /#42/);
+    assert.doesNotMatch(help?.textContent ?? "", /GitHub|Jira|Launchpad/);
+    await chooseIssue42(target, "https://github.com/org/repo/issues/42");
+    assert.equal(bulkButton(target, "Use issue reference").disabled, true);
+    assert.match(target.textContent, /Choose an existing issue instead/);
+    assert.equal(
+      harness.requests.some(({ options }) => options.method === "PUT"),
+      false,
+    );
+    await chooseIssue42(target, "a search term");
+    assert.doesNotMatch(target.textContent, /That issue reference isn’t valid/);
+    await chooseIssue42(target);
+    assert.equal(bulkButton(target, "Create attachment rule").disabled, false);
+  } finally {
+    await unmountFromDocument(component, target);
+  }
+});
+
+void test("a rule retry retains its issue only until the review closes", async () => {
+  assert.ok(harness);
+  assert.ok(browserWindow);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl("http://localhost/test-results?environments=first");
+  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+    admin: true,
+  });
+  const { FetchError } = harness;
+  harness.setHandler((path, options) => {
+    if (path === "issues" && options.method === "PUT")
+      return Promise.resolve({ id: 41 });
+    if (path === "issues/41/attachment-rules") {
+      return Promise.reject(
+        new FetchError(
+          "FetchError",
+          409,
+          new Response('{"detail":"Known rule failure"}', { status: 409 }),
+        ),
+      );
+    }
+    if (path === "issues/42")
+      return Promise.resolve({
+        id: 42,
+        attachment_rules: [{ id: 12, enabled: true }],
+      });
+    if (path === "issues/42/attachment-rules")
+      return Promise.resolve({ id: 12, enabled: true });
+    return Promise.resolve(makePage([]));
+  });
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    bulkButton(target, "Create Attachment Rule…").click();
+    await settlePromises();
+    const review = target.querySelector("dialog.attachment-rule-review[open]");
+    assert.ok(review);
+    assert.equal(review.querySelector("header button"), null);
+    assert.doesNotMatch(review.textContent, /Refresh permissions/);
+    await chooseIssue42(target, "https://github.com/proj/repo/issues/41");
+    const submit = bulkButton(target, "Create attachment rule");
+    submit.click();
+    await settlePromises();
+    assert.match(
+      target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+      /Known rule failure/,
+    );
+    assert.doesNotMatch(review.textContent, /Known rule failure/);
+    assert.match(target.textContent, /Issue #41 was created or found/);
+    assert.equal(submit.disabled, true);
+    bulkButton(target, "Dismiss").click();
+    await settlePromises();
+    assert.equal(target.querySelector("dialog.error-dialog"), null);
+    assert.equal(browserWindow.document.activeElement, submit);
+    const checksBeforeRetry = harness.authChecks.length;
+    assert.equal(bulkButton(target, "Create attachment rule").disabled, false);
+    bulkButton(target, "Create attachment rule").click();
+    await settlePromises();
+    assert.equal(harness.authChecks.length, checksBeforeRetry + 1);
+    assert.deepEqual(
+      harness.requests
+        .filter(({ options }) => options.method)
+        .map(({ path }) => path),
+      ["issues", "issues/41/attachment-rules", "issues/41/attachment-rules"],
+    );
+
+    bulkButton(target, "Dismiss").click();
+    await settlePromises();
+    bulkButton(target, "Cancel").click();
+    await settlePromises();
+    harness.resetSearchUrl("http://localhost/test-results?environments=second");
+    await settlePromises();
+    bulkButton(target, "Create Attachment Rule…").click();
+    await settlePromises();
+    assert.equal(bulkButton(target, "Create attachment rule").disabled, true);
+    assert.doesNotMatch(target.textContent, /Issue #41 was created or found/);
+    await chooseIssue42(target);
+    bulkButton(target, "Create attachment rule").click();
+    await settlePromises();
+    const write = harness.requests
+      .filter(({ options }) => options.method)
+      .at(-1);
+    assert.equal(write?.path, "issues/42/attachment-rules");
+    assert.ok(write.options.body);
+    assert.deepEqual(JSON.parse(write.options.body), {
+      enabled: true,
+      environment_names: ["second"],
+    });
+    assert.match(target.textContent, /rule #12 created for issue #42/);
+  } finally {
+    await unmountFromDocument(component, target);
+  }
+});
+
+for (const reopen of [false, true]) {
+  void test(`a failed attachment-rule permission check recovers ${reopen ? "after reopening" : "in the same review"}`, async () => {
+    assert.ok(harness);
+    assert.ok(browserWindow);
+    harness.resetApi();
+    harness.resetAuth();
+    harness.resetSearchUrl("http://localhost/test-results?environments=lab");
+    let apiUp = true;
+    const pendingRetry = deferred();
+    let delayRetry = false;
+    harness.setAuthHandler(
+      async () => {
+        if (delayRetry) await pendingRetry.promise;
+        return apiUp ? "authenticated" : "unknown";
+      },
+      { admin: true },
+    );
+    harness.setHandler((path) => {
+      if (path === "issues/42")
+        return Promise.resolve({
+          id: 42,
+          attachment_rules: [{ id: 12, enabled: true }],
+        });
+      if (path === "issues/42/attachment-rules")
+        return Promise.resolve({ id: 12, enabled: true });
+      return Promise.resolve(makePage([]));
+    });
+    const { component, target } = mountInDocument();
+    try {
+      const writes = () =>
+        harness?.requests.filter(({ options }) => options.method) ?? [];
+      await settlePromises();
+      bulkButton(target, "Create Attachment Rule…").click();
+      await settlePromises();
+      await chooseIssue42(target);
+      const submit = bulkButton(target, "Create attachment rule");
+      apiUp = false;
+      submit.click();
+      await settlePromises();
+      assert.match(
+        target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+        /Could not verify permissions/,
+      );
+      assert.equal(writes().length, 0);
+      bulkButton(target, "Dismiss").click();
+      await settlePromises();
+      assert.equal(submit.disabled, false);
+      assert.equal(browserWindow.document.activeElement, submit);
+      assert.equal(target.querySelector("dialog.error-dialog"), null);
+      assert.doesNotMatch(
+        target.querySelector(".attachment-rule-body")?.textContent ?? "",
+        /Could not verify permissions/,
+      );
+
+      if (reopen) {
+        bulkButton(target, "Cancel").click();
+        await settlePromises();
+        bulkButton(target, "Create Attachment Rule…").click();
+        await settlePromises();
+        assert.match(
+          target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+          /Could not verify permissions/,
+        );
+        bulkButton(target, "Dismiss").click();
+        await settlePromises();
+        assert.equal(target.querySelector("dialog.error-dialog"), null);
+        assert.equal(
+          bulkButton(target, "Create attachment rule").disabled,
+          true,
+        );
+        apiUp = true;
+        delayRetry = true;
+        bulkButton(target, "Retry permission check").click();
+        await settlePromises();
+        assert.equal(
+          bulkButton(target, "Checking permissions…").disabled,
+          true,
+        );
+        assert.doesNotMatch(
+          target.querySelector(".attachment-rule-body [role=status]")
+            ?.textContent ?? "",
+          /Checking permissions/,
+        );
+        delayRetry = false;
+        pendingRetry.resolve(undefined);
+        await settlePromises();
+        assert.equal(writes().length, 0);
+        await chooseIssue42(target);
+      } else {
+        apiUp = true;
+      }
+
+      bulkButton(target, "Create attachment rule").click();
+      await settlePromises();
+      assert.deepEqual(
+        writes().map(({ path }) => path),
+        ["issues/42/attachment-rules"],
+      );
+      assertBulkSuccess(
+        target,
+        "Enabled attachment rule #12 created for issue #42.",
+      );
+    } finally {
+      await unmountFromDocument(component, target);
+    }
+  });
+}
+
+void test("an unconfirmed attachment rule stays non-retryable after dismissing its error modal", async () => {
+  assert.ok(harness);
+  assert.ok(browserWindow);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl("http://localhost/test-results?environments=lab");
+  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+    admin: true,
+  });
+  harness.setHandler((path) => {
+    if (path === "issues/42")
+      return Promise.resolve({ id: 42, attachment_rules: [] });
+    if (path === "issues/42/attachment-rules")
+      return Promise.resolve({ id: 12, enabled: true });
+    return Promise.resolve(makePage([]));
+  });
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    bulkButton(target, "Create Attachment Rule…").click();
+    await settlePromises();
+    await chooseIssue42(target);
+    const submit = bulkButton(target, "Create attachment rule");
+    submit.click();
+    await settlePromises();
+    assert.match(
+      target.querySelector("dialog.error-dialog[open]")?.textContent ?? "",
+      /Outcome unknown or unconfirmed/,
+    );
+    assert.equal(target.querySelector(".bulk-success-toast"), null);
+    bulkButton(target, "Dismiss").click();
+    await settlePromises();
+    const cancel = bulkButton(target, "Cancel");
+    assert.equal(browserWindow.document.activeElement, cancel);
+    assert.equal(submit.disabled, true);
+    submit.click();
+    await settlePromises();
+    assert.equal(
+      harness.requests.filter(({ options }) => options.method === "POST")
+        .length,
+      1,
+    );
+    assert.ok(target.querySelector("dialog.attachment-rule-review[open]"));
+    cancel.click();
+    await settlePromises();
+    assert.equal(
+      target.querySelector("dialog.attachment-rule-review[open]"),
+      null,
+    );
+  } finally {
+    await unmountFromDocument(component, target);
+  }
 });

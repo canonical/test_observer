@@ -11,6 +11,10 @@ export const authChecks = [];
 /** @type {AuthHandler} */
 let handler = () => Promise.resolve("unauthenticated");
 
+let admin = false;
+/** @type {string[]} */
+let permissions = [];
+
 const originalFetchDescriptor = Object.getOwnPropertyDescriptor(
   globalThis,
   "fetch",
@@ -36,8 +40,8 @@ async function authFetch(input, init) {
         email: "search-user@example.com",
         name: "Search User",
         launchpad_handle: null,
-        teams: [],
-        is_admin: false,
+        teams: [{ permissions }],
+        is_admin: admin,
       }),
       { headers: { "Content-Type": "application/json" } },
     );
@@ -49,13 +53,17 @@ async function authFetch(input, init) {
 
 globalThis.fetch = authFetch;
 
-/** @param {AuthHandler} next */
-export function setAuthHandler(next) {
+/** @param {AuthHandler} next @param {{ admin?: boolean, permissions?: string[] }} [options] */
+export function setAuthHandler(next, options = {}) {
   handler = next;
+  admin = options.admin ?? false;
+  permissions = options.permissions ?? [];
 }
 
 export function resetAuth() {
   authChecks.length = 0;
+  admin = false;
+  permissions = [];
   handler = () => Promise.resolve("unauthenticated");
   userStore.current = null;
 }

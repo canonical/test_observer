@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
-void test("error popup styles follow the theme instead of hard-coded colours", async () => {
+void test("shared error dialog styles follow the theme instead of hard-coded colours", async () => {
   const source = await readFile(
-    new URL("../src/lib/components/ErrorPopup.svelte", import.meta.url),
+    new URL("../src/lib/components/ErrorDialog.svelte", import.meta.url),
     "utf8",
   );
   const style = source.slice(source.indexOf("<style>"));

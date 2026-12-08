@@ -1,12 +1,19 @@
 // SPDX-FileCopyrightText: Copyright 2026 Canonical Ltd.
 // SPDX-License-Identifier: Apache-2.0
 
-import { SvelteURL } from "svelte/reactivity";
+import { onMount } from "svelte";
+import { SvelteSet, SvelteURL } from "svelte/reactivity";
 
 let entries = [new SvelteURL("http://localhost/test-results")];
 let index = 0;
 
 export const page = $state({ url: entries[0] });
+export const navigating = $state(
+  /** @type {{ type: 'goto' | null }} */ ({ type: null }),
+);
+
+/** @type {Set<(event: {cancel: () => void}) => void>} */
+const beforeNavigateCallbacks = new SvelteSet();
 
 export function testResolve(path = "") {
   const base = "/custom/base";
@@ -19,6 +26,17 @@ export function testResolve(path = "") {
  */
 export function testGoto(target, options = {}) {
   const next = new SvelteURL(target, page.url);
+  const request = { cancelled: false };
+  for (const beforeNavigate of beforeNavigateCallbacks) {
+    beforeNavigate({
+      cancel: () => {
+        request.cancelled = true;
+      },
+    });
+  }
+  if (request.cancelled) return Promise.resolve();
+
+  navigating.type = "goto";
   if (options.replace) {
     entries[index] = next;
   } else {
@@ -26,6 +44,7 @@ export function testGoto(target, options = {}) {
     index += 1;
   }
   page.url = next;
+  navigating.type = null;
   return Promise.resolve();
 }
 
@@ -74,4 +93,14 @@ export function testInvalidate(dependency) {
     };
   }
   return Promise.resolve();
+}
+
+/** @param {(event: {cancel: () => void}) => void} callback */
+export function testBeforeNavigate(callback) {
+  onMount(() => {
+    beforeNavigateCallbacks.add(callback);
+    return () => {
+      beforeNavigateCallbacks.delete(callback);
+    };
+  });
 }

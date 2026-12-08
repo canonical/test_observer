@@ -19,9 +19,9 @@
 <script lang="ts">
   import type { PageProps } from "./$types";
   import { onDestroy, tick, untrack } from "svelte";
-  import { page } from "$app/state";
+  import { navigating, page } from "$app/state";
   import { SvelteSet, SvelteURL } from "svelte/reactivity";
-  import { goto, invalidate } from "$app/navigation";
+  import { beforeNavigate, goto, invalidate } from "$app/navigation";
   import { resolve } from "$app/paths";
   import {
     Button,
@@ -49,6 +49,8 @@
   } from "$lib/components/search/SearchGridValueDialog.svelte";
   import SearchResultDetails from "$lib/components/search/SearchResultDetails.svelte";
   import AppliedSearchFilterChips from "$lib/components/search/AppliedSearchFilterChips.svelte";
+  import CreateAttachmentRule from "$lib/components/search/CreateAttachmentRule.svelte";
+  import { attachmentRuleFilters } from "$lib/testResultsBulk";
   import { createTrackColumnWidthActions } from "$lib/components/dashboard/trackColumnWidthActions";
   import { createUserResizeViewHost } from "$lib/gridViewUrl";
   import { gridColumnPreferences } from "$lib/gridColumnPreferences";
@@ -500,6 +502,48 @@
       : Math.min(Math.max(1, Math.trunc(jumpValue)), totalPages),
   );
 
+  let ruleBusy = $state(false);
+  let ruleReview = $state(false);
+  let ruleSuccess = $state.raw<{ message: string } | null>(null);
+  const searchMoving = $derived(
+    searchNavigationPending || navigating.type !== null,
+  );
+  const ruleReviewKey = $derived(JSON.stringify([pageHref, retryGeneration]));
+
+  beforeNavigate(({ cancel }) => {
+    if (ruleBusy) cancel();
+  });
+
+  $effect(() => {
+    if (!ruleSuccess) return;
+    const timer = setTimeout(() => (ruleSuccess = null), 6000);
+    return () => clearTimeout(timer);
+  });
+
+  function ruleScope(ownSubmission = false) {
+    return attachmentRuleFilters(
+      { filters: appliedFilters, problems },
+      {
+        available: live && currentResponse !== null && !isInvalid,
+        loading: isLoading,
+        moving: searchMoving,
+        accessError: resultsFailure !== null,
+        unapplied: unapplied || draftProblems.length > 0,
+        mutating: ruleBusy && !ownSubmission,
+      },
+    );
+  }
+
+  function prepareRuleReview() {
+    discardDetails();
+    valueSelection = null;
+    if (filterDrawerOpen) {
+      filterDrawerOpen = false;
+      ++filterDrawerFocusGeneration;
+      clearFilterHighlight();
+    }
+  }
+
   const columns: GridColumns<TestResultGridRow> = [
     {
       id: "actions",
@@ -611,7 +655,7 @@
     owner: string,
     trigger: HTMLButtonElement,
   ) {
-    if (!live || !currentResponse || !rows.includes(row)) return;
+    if (!live || ruleReview || !currentResponse || !rows.includes(row)) return;
     // Snapshot the items so reusing a virtualized cell cannot change the modal.
     const items =
       field === "issues"
@@ -916,7 +960,7 @@
   }
 
   function showDetails(resultId: number, trigger: HTMLButtonElement) {
-    if (!live || isLoading || !hasLoadedResult(resultId)) return;
+    if (!live || ruleReview || isLoading || !hasLoadedResult(resultId)) return;
     trigger.focus({ preventScroll: true });
     invalidatedDetails = null;
     void loadDetails(resultId, trigger);
@@ -1179,7 +1223,7 @@
   }
 
   async function applySearch(filters: SearchFilters) {
-    if (searchNavigationPending) return;
+    if (searchMoving || ruleBusy) return;
     const target = new SvelteURL(page.url.href);
     target.search = serializeSearchFilters(
       filters,
@@ -1208,7 +1252,7 @@
   }
 
   function clearSearch() {
-    if (searchNavigationPending) return;
+    if (searchMoving || ruleBusy) return;
     clearDrafts();
     void applySearch(emptySearchFilters());
   }
@@ -1394,7 +1438,7 @@
         type="submit"
         density="dense"
         severity="brand"
-        disabled={!canApplySearch || searchNavigationPending}
+        disabled={!canApplySearch || searchMoving || ruleBusy}
       >
         {#snippet iconLeft()}<SearchIcon />{/snippet}
         Search
@@ -1405,7 +1449,7 @@
           density="dense"
           class="clear-all-button"
           onclick={clearSearch}
-          disabled={searchNavigationPending}>Clear all</Button
+          disabled={searchMoving || ruleBusy}>Clear all</Button
         >
       {/if}
     </form>
@@ -1418,6 +1462,26 @@
       onselect={openFilterForFilter}
     />
   {/if}
+
+  <div class="rule-actions">
+    <CreateAttachmentRule
+      scope={ruleScope}
+      {familyLabel}
+      reviewKey={ruleReviewKey}
+      origin={page.url.origin}
+      base={searchBasePath}
+      {loginUrl}
+      beforeOpen={prepareRuleReview}
+      onbusy={(value) => (ruleBusy = value)}
+      onreview={(value) => (ruleReview = value)}
+      oncomplete={(message) => (ruleSuccess = { message })}
+    />
+  </div>
+  <div role="status" aria-atomic="true" class="rule-success-status">
+    {#each ruleSuccess ? [ruleSuccess] : [] as notice (notice)}
+      <p class="bulk-success-toast">{notice.message}</p>
+    {/each}
+  </div>
 
   <dialog
     id={filterDrawerId}
@@ -1979,6 +2043,30 @@
 
   .filter-toolbar {
     margin-bottom: 0.5rem;
+  }
+
+  .rule-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-bottom: 0.5rem;
+  }
+
+  .rule-success-status {
+    position: fixed;
+    inset-block-start: 1rem;
+    inset-inline-end: 1rem;
+    z-index: 20;
+    max-inline-size: min(24rem, calc(100% - 2rem));
+    pointer-events: none;
+  }
+  .bulk-success-toast {
+    margin: 0;
+    padding: 0.75rem 1rem;
+    background: var(--lp-color-background-default);
+    color: var(--lp-color-text-default);
+    border: 1px solid var(--lp-color-border-default);
+    border-radius: 0.25rem;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 20%);
   }
 
   .search-filter-panel {
