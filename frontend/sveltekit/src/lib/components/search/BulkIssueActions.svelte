@@ -12,6 +12,7 @@
   import { silentApi } from "$lib/api/client";
   import {
     issueAttachmentPayload,
+    executionIds,
     type BulkTarget,
     type Capability,
   } from "$lib/testResultsBulk";
@@ -35,8 +36,10 @@
   import BulkIssuePicker, {
     dismissIssueReferenceHelp,
   } from "./BulkIssuePicker.svelte";
+  import BulkRerunReview from "./BulkRerunReview.svelte";
   import BulkReviewError from "./BulkReviewError.svelte";
   import { bulkReviewSubmission } from "./bulkReviewSubmission.svelte";
+  import { rerunIsBulk, type RerunOperation } from "$lib/testResultsReruns";
 
   let {
     scope,
@@ -50,10 +53,14 @@
     oncomplete,
     onrefresh,
     selectedCount,
+    searchDestination,
     restoreFallback,
     blocked = false,
   }: {
-    scope: (ownSubmission?: boolean) => Capability<BulkTarget>;
+    scope: (
+      ownSubmission?: boolean,
+      purpose?: "issue" | "rerun",
+    ) => Capability<BulkTarget>;
     reviewKey: string;
     origin: string;
     base: string;
@@ -64,6 +71,7 @@
     oncomplete: (key: string, message: string) => Promise<void>;
     onrefresh: () => Promise<void>;
     selectedCount: number;
+    searchDestination?: string;
     restoreFallback: () => void;
     blocked?: boolean;
   } = $props();
@@ -78,6 +86,9 @@
   let authController: AbortController | undefined;
   let live = true;
   let open = $state(false);
+  let rerunReview: ReturnType<typeof BulkRerunReview>;
+  let rerunBusy = $state(false);
+  let rerunOpen = $state(false);
   let target = $state.raw<BulkTarget | null>(null);
   let operation = $state<IssueOperation>("attach");
   let status = $state<IssueReviewStatus>("review");
@@ -95,7 +106,7 @@
   let reviewedSession = 0;
   let authorizationVersion = 0;
   const submission = bulkReviewSubmission((value) => {
-    if (live) onbusy(value);
+    if (live) onbusy(value || rerunBusy);
   });
   const busy = $derived(submission.busy);
   const invalid = $derived(
@@ -165,6 +176,28 @@
           ? lookup.reason
           : "",
   );
+  function rerunScope(ownSubmission?: boolean) {
+    return scope(ownSubmission, "rerun");
+  }
+  function rerunDisabledReason() {
+    const capability = rerunScope();
+    if (!capability.ok) return capability.reason;
+    if (checking) return "Checking permissions…";
+    if (capability.value.kind === "explicit") {
+      const ids = executionIds(capability.value);
+      if (!ids.ok) return ids.reason;
+    }
+    const gate = permissions?.check("rerun", rerunIsBulk(capability.value));
+    if (!gate?.ok)
+      return (
+        gate?.reason ??
+        (checking
+          ? "Checking permissions…"
+          : "Could not verify permissions. Reload the page and try again.")
+      );
+    return "";
+  }
+  const rerunReason = $derived(rerunDisabledReason());
   const canRetryPermissionCheck = $derived(permissions?.status === "unknown");
   const canSubmit = $derived(
     open &&
@@ -225,10 +258,10 @@
     }
   });
   $effect(() => {
-    onbusy(busy);
+    onbusy(busy || rerunBusy);
   });
   $effect(() => {
-    onreview(open);
+    onreview(open || rerunOpen);
   });
   onDestroy(() => {
     live = false;
@@ -252,7 +285,7 @@
     return current;
   }
   async function start(action: IssueOperation) {
-    if (blocked || open || busy) return;
+    if (blocked || open || rerunOpen || busy || rerunBusy) return;
     const fresh = scope();
     if (!fresh.ok || !attachmentPermission(fresh.value).ok) return;
     beforeOpen();
@@ -273,6 +306,21 @@
     onreview(true);
     await refreshPermissions();
   }
+  function startRerun(action: RerunOperation) {
+    if (
+      blocked ||
+      open ||
+      rerunOpen ||
+      busy ||
+      rerunBusy ||
+      rerunDisabledReason()
+    )
+      return;
+    beforeOpen();
+    menu.hidePopover();
+    menuButton?.focus({ preventScroll: true });
+    void rerunReview.start(action);
+  }
   function close() {
     if (busy || message) return;
     open = false;
@@ -281,7 +329,7 @@
   }
   async function restoreTriggerFocus() {
     await tick();
-    if (!live || open) return;
+    if (!live || open || rerunOpen) return;
     if (menuButton?.isConnected && !menuButton.disabled)
       menuButton.focus({ preventScroll: true });
     else restoreFallback();
@@ -468,7 +516,12 @@
       bind:ref={menuButton}
       type="button"
       density="dense"
-      disabled={!selectedCount || blocked || busy || open}
+      disabled={!selectedCount ||
+        blocked ||
+        busy ||
+        rerunBusy ||
+        open ||
+        rerunOpen}
       aria-haspopup="menu"
       aria-expanded={expanded}
       onpointerdown={beforeOpen}
@@ -501,7 +554,48 @@
   {#if menuReason}<p id={`${id}-menu-reason`} role="status">
       {menuReason}
     </p>{/if}
+  <hr />
+  <Button
+    type="button"
+    role="menuitem"
+    density="dense"
+    disabled={Boolean(rerunReason)}
+    aria-describedby={rerunReason ? `${id}-create-rerun-reason` : undefined}
+    onclick={() => startRerun("create")}>Create Rerun Requests…</Button
+  >
+  {#if rerunReason}<p id={`${id}-create-rerun-reason`} role="status">
+      {rerunReason}
+    </p>{/if}
+  <Button
+    type="button"
+    role="menuitem"
+    density="dense"
+    disabled={Boolean(rerunReason)}
+    aria-describedby={rerunReason ? `${id}-delete-rerun-reason` : undefined}
+    onclick={() => startRerun("delete")}>Delete Rerun Requests…</Button
+  >
+  {#if rerunReason}<p id={`${id}-delete-rerun-reason`} role="status">
+      {rerunReason}
+    </p>{/if}
 </Popover>
+<BulkRerunReview
+  bind:this={rerunReview}
+  scope={rerunScope}
+  {reviewKey}
+  {loginUrl}
+  {oncomplete}
+  {onrefresh}
+  {searchDestination}
+  onbusy={(value) => {
+    rerunBusy = value;
+    onbusy(busy || value);
+  }}
+  onreview={(value) => {
+    rerunOpen = value;
+    onreview(open || value);
+  }}
+  onclose={restoreTriggerFocus}
+/>
 
 {#if open}
   <Modal

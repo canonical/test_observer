@@ -108,6 +108,7 @@ export function freezeBulkTarget(
   selection: SelectionSnapshot,
   applied: AppliedPredicate,
   state: BulkReadiness,
+  purpose: "issue" | "rerun" = "issue",
 ): Capability<BulkTarget> {
   const reason = readyReason(state);
   if (reason) return blocked(reason);
@@ -144,7 +145,12 @@ export function freezeBulkTarget(
     )
       return blocked("There are no current matches selected.");
     const filters = mutationFilters(query.filters);
-    if (!backendHasFilters(filters))
+    if (purpose === "rerun" && !Object.keys(filters).length)
+      return blocked(
+        "Apply at least one search filter before modifying reruns.",
+      );
+    // Reruns add a qualifying request-status filter before submission.
+    if (purpose === "issue" && !backendHasFilters(filters))
       return blocked(
         "The server cannot bulk-mutate an unfiltered or date-only query. Add a non-date condition or select explicit rows.",
       );
@@ -195,6 +201,131 @@ export function issueAttachmentPayload(
   return target.kind === "explicit"
     ? freezeValue({ test_results: [...target.resultIds] })
     : freezeValue({ test_results_filters: structuredClone(target.filters) });
+}
+
+export function executionIds(
+  target: BulkTarget,
+): Capability<readonly number[]> {
+  if (target.kind !== "explicit")
+    return blocked("Execution IDs require an explicit result selection.");
+  const byResult = new Map<number, number>();
+  for (const { resultId, executionId } of target.executions) {
+    if (
+      !positiveId(resultId) ||
+      !positiveId(executionId) ||
+      (byResult.has(resultId) && byResult.get(resultId) !== executionId)
+    )
+      return blocked(
+        "Invalid or conflicting selected execution context. Search and select results again.",
+      );
+    byResult.set(resultId, executionId);
+  }
+  if (
+    !target.resultIds.length ||
+    target.resultIds.some((id) => !positiveId(id) || !byResult.has(id))
+  )
+    return blocked(
+      "Execution context is missing for selected results. Search and select those rows again.",
+    );
+  return allowed(
+    [...new Set(target.resultIds.flatMap((id) => byResult.get(id) ?? []))].sort(
+      (a, b) => a - b,
+    ),
+  );
+}
+
+export type RerunPayload = (
+  | {
+      readonly test_execution_ids: readonly number[];
+      readonly test_results_filters?: never;
+    }
+  | {
+      readonly test_results_filters: TestResultMutationFilters;
+      readonly test_execution_ids?: never;
+    }
+) & { readonly priority?: number };
+export interface RerunOptions {
+  /** Legacy fallback for both independent options; defaults on for create. */
+  readonly eligibleOnly?: boolean;
+  readonly onlyLatestExecutions?: boolean;
+  readonly excludeArchivedArtefacts?: boolean;
+  /** Explicit opt-in: exact execution groups, with NO eligibility/request-state
+   * guards. The API cannot intersect IDs with filter criteria (they are OR). */
+  readonly explicitMode?: "guarded" | "exact";
+  readonly priority?: number;
+}
+
+export interface RerunPlan {
+  readonly payload: RerunPayload;
+  /** Required on POST for filter criteria; safe for explicit IDs as well. */
+  readonly silent: true;
+  readonly scope: "effective-query" | "exact-execution-groups";
+}
+
+/** The server creates/deletes REQUEST GROUPS keyed by (test_plan_id,
+ * artefact_build_id, environment_id), not one request per result/execution.
+ * Filters can modify a query, but cannot narrow an explicit list of IDs. */
+export function rerunPlan(
+  target: BulkTarget,
+  operation: "create" | "delete",
+  options: RerunOptions = {},
+): Capability<RerunPlan> {
+  if (
+    options.priority !== undefined &&
+    (operation !== "create" ||
+      !Number.isSafeInteger(options.priority) ||
+      Math.abs(options.priority) > 1_000_000)
+  )
+    return blocked(
+      "Rerun priority must be an integer between -1000000 and 1000000, and is only supported for creation.",
+    );
+  const priority =
+    options.priority === undefined ? {} : { priority: options.priority };
+  if (target.kind === "explicit") {
+    if (
+      options.explicitMode !== "exact" ||
+      options.eligibleOnly === true ||
+      options.onlyLatestExecutions === true ||
+      options.excludeArchivedArtefacts === true
+    )
+      return blocked(
+        "To act only on the selected executions, use exact execution groups. To apply rerun filters, use Select all matches instead.",
+      );
+    const ids = executionIds(target);
+    return ids.ok
+      ? allowed({
+          payload: { test_execution_ids: [...ids.value], ...priority },
+          silent: true as const,
+          scope: "exact-execution-groups" as const,
+        })
+      : ids;
+  }
+  const filters = structuredClone(target.filters);
+  if (!Object.keys(filters).length)
+    return blocked("Apply at least one search filter before modifying reruns.");
+  const guards = {
+    rerun_is_requested: operation === "delete",
+    ...((options.onlyLatestExecutions ??
+    options.eligibleOnly ??
+    operation === "create")
+      ? { execution_is_latest: true }
+      : {}),
+    ...((options.excludeArchivedArtefacts ??
+    options.eligibleOnly ??
+    operation === "create")
+      ? { artefact_is_archived: false }
+      : {}),
+  };
+  // Match Flutter: checked options replace their Search values. Unchecked
+  // options preserve them; the operation always sets rerun request status.
+  const effectiveFilters = { ...filters, ...guards };
+  if (!backendHasFilters(effectiveFilters))
+    return blocked("The rerun query needs at least one non-date filter.");
+  return allowed({
+    payload: { test_results_filters: effectiveFilters, ...priority },
+    silent: true as const,
+    scope: "effective-query" as const,
+  });
 }
 
 export interface AttachmentRuleFilters {

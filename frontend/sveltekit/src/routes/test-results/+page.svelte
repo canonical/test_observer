@@ -610,11 +610,15 @@
     };
   }
 
-  function bulkScope(ownSubmission = false) {
+  function bulkScope(
+    ownSubmission = false,
+    purpose: "issue" | "rerun" = "issue",
+  ) {
     return freezeBulkTarget(
       selection.snapshot(),
       appliedPredicate,
       bulkReadiness(ruleBusy || (selectionBusy && !ownSubmission)),
+      purpose,
     );
   }
 
@@ -1588,6 +1592,7 @@
         base={searchBasePath}
         {loginUrl}
         selectedCount={selection.selectedCount}
+        searchDestination={resolve("test-results")}
         restoreFallback={() => tableRegion?.focus({ preventScroll: true })}
         blocked={ruleReview || ruleBusy}
         beforeOpen={prepareReview}

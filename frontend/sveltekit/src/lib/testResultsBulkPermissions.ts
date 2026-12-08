@@ -5,7 +5,11 @@ import { userStore, type AuthStatus } from "$lib/stores/user.svelte";
 import type { Capability } from "$lib/testResultsBulk";
 
 export type BulkPermissionAction =
-  "issueAttachment" | "attachmentRule" | "createIssue" | "lookupIssue";
+  | "issueAttachment"
+  | "rerun"
+  | "attachmentRule"
+  | "createIssue"
+  | "lookupIssue";
 export interface BulkPermissions {
   readonly status: AuthStatus;
   /** Recheck after opening a dialog AND before submission. This gate is revoked
@@ -13,7 +17,9 @@ export interface BulkPermissions {
   check(action: BulkPermissionAction, bulk?: boolean): Capability<true>;
 }
 
-/** /me exposes global team permissions; the server remains authoritative. */
+/** /me exposes global team permissions, not artefact-scoped grants or server
+ * IGNORE_PERMISSIONS configuration. For reruns the client checks the session
+ * and global bulk grant; the server checks permission on the actual scope. */
 export async function refreshBulkPermissions(
   fetch: typeof globalThis.fetch,
   signal?: AbortSignal,
@@ -44,6 +50,11 @@ export async function refreshBulkPermissions(
         case "issueAttachment":
           required.push("change_issue_attachment");
           if (bulk) required.push("change_issue_attachment_bulk");
+          break;
+        case "rerun":
+          // A missing global change_rerun grant does not rule out an artefact
+          // matching rule. The mutation endpoint checks every affected artefact.
+          if (bulk) required.push("change_rerun_bulk");
           break;
         case "attachmentRule":
           required.push("change_attachment_rule");
