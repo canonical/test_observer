@@ -53,6 +53,7 @@ export {
 
 export {
   currentSearchUrl,
+  deferNextNavigation,
   invalidations,
   resetSearchUrl,
   searchHistoryBack,

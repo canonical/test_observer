@@ -3,8 +3,11 @@
 
 import { FetchError, silentApi } from "$lib/api/client";
 import { positiveId } from "$lib/testResultsPredicate";
-import type { Capability } from "$lib/testResultsBulk";
+import type { BulkTarget, Capability } from "$lib/testResultsBulk";
 
+export type IssueOperation = "attach" | "detach";
+export type IssueReviewStatus =
+  "checking" | "review" | "error" | "partial" | "unknown" | "invalidated";
 export interface PickedIssue {
   id: number;
   label: string;
@@ -131,17 +134,56 @@ export async function suggestIssues(
   return [...options.values()];
 }
 
+/** One bounded search, exact canonical URL equality, no enumeration or fuzzy
+ * first-result fallback. An incomplete result set cannot prove uniqueness. */
 export async function resolveExistingIssue(
-  reference: Extract<IssueReference, { kind: "internal" }>,
+  reference: IssueReference,
   signal: AbortSignal,
 ): Promise<PickedIssue> {
-  const issue = pickedIssue(
-    await silentApi(`issues/${reference.id}`, { signal }),
-  );
-  if (issue.id !== reference.id)
-    throw new Error("The server returned a different issue ID.");
-  return issue;
+  if (reference.kind === "internal") {
+    const issue = pickedIssue(
+      await silentApi(`issues/${reference.id}`, { signal }),
+    );
+    if (issue.id !== reference.id)
+      throw new Error("The server returned a different issue ID.");
+    return issue;
+  }
+  const params = new URLSearchParams({ q: reference.url, limit: "10" });
+  const body = await silentApi<{
+    issues: Record<string, unknown>[];
+    count: number;
+  }>(`issues?${params}`, { signal });
+  if (
+    !body ||
+    !Array.isArray(body.issues) ||
+    !Number.isSafeInteger(body.count) ||
+    body.count < 0
+  )
+    throw new Error("The server returned an invalid issue search.");
+  if (body.count > 10 || body.issues.length !== body.count)
+    throw new Error(
+      "This bounded search cannot prove a unique existing issue. Select an issue suggestion or enter its internal ID instead.",
+    );
+  const matches = body.issues.filter((issue) => issue.url === reference.url);
+  if (matches.length !== 1)
+    throw new Error(
+      matches.length
+        ? "More than one exact issue matched. Enter an internal issue ID instead."
+        : "No exact existing issue matches this URL. Detach never creates an issue; choose an existing issue or internal ID.",
+    );
+  return pickedIssue(matches[0]);
 }
+
+export const bulkTargetCount = (target: BulkTarget) =>
+  target.kind === "query" ? target.count : target.resultIds.length;
+export const attachmentIsBulk = (target: BulkTarget) =>
+  target.kind === "query" || target.resultIds.length > 1;
+export const bulkTargetIdentity = (target: BulkTarget) =>
+  JSON.stringify(
+    target.kind === "query"
+      ? [target.kind, target.queryKey, target.filters, target.count]
+      : [target.kind, target.queryKey, target.resultIds],
+  );
 
 export async function issueRequestError(error: unknown): Promise<string> {
   if (error instanceof FetchError) {

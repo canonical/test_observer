@@ -28,10 +28,12 @@
     resolveExistingIssue,
     suggestIssues,
     type IssueChoice,
+    type IssueOperation,
     type PickedIssue,
   } from "$lib/testResultsIssues";
   import type { Capability } from "$lib/testResultsBulk";
   let {
+    operation,
     origin,
     base,
     allowed,
@@ -39,6 +41,7 @@
     onchoose,
     onerror,
   }: {
+    operation: IssueOperation;
     origin: string;
     base: string;
     allowed: () => Capability<true>;
@@ -53,7 +56,9 @@
   let suggestionsFailed = $state(false);
   let resolving = $state(false);
   let retry = $state(0);
-  const externalAllowed = $derived(canCreateIssue?.() === true);
+  const externalAllowed = $derived(
+    operation === "detach" || canCreateIssue?.() === true,
+  );
   const reference = $derived(parseIssueReference(query, origin, base));
   const referenceLike = $derived(
     /^(?:[a-z][\w+.-]*:\/\/|https?:|\/|#?\d+$)/i.test(query.trim()),
@@ -125,7 +130,7 @@
   async function useReference() {
     if (resolving || !reference.ok || externalBlocked || !allowed().ok) return;
     const frozen = reference.value;
-    if (frozen.kind === "external") {
+    if (operation === "attach" && frozen.kind === "external") {
       onchoose({ kind: "external", url: frozen.url });
       return;
     }
@@ -228,7 +233,11 @@
           like <code>{base}/issues/42</code>.
         </p>
         {#if externalAllowed}
-          <p>You can also paste a tracker issue link:</p>
+          <p>
+            {operation === "detach"
+              ? "A tracker link must match an existing Test Observer issue:"
+              : "You can also paste a tracker issue link:"}
+          </p>
           <ul class="tracker-examples">
             <li>
               GitHub: <code>https://github.com/org/repo/issues/42</code>

@@ -14,6 +14,13 @@ export const navigating = $state(
 
 /** @type {Set<(event: {cancel: () => void}) => void>} */
 const beforeNavigateCallbacks = new SvelteSet();
+/** @type {Promise<boolean> | undefined} */
+let navigationGate;
+
+/** @param {Promise<boolean>} gate true to commit, false to abort */
+export function deferNextNavigation(gate) {
+  navigationGate = gate;
+}
 
 export function testResolve(path = "") {
   const base = "/custom/base";
@@ -36,15 +43,23 @@ export function testGoto(target, options = {}) {
   }
   if (request.cancelled) return Promise.resolve();
 
+  const gate = navigationGate;
+  navigationGate = undefined;
   navigating.type = "goto";
-  if (options.replace) {
-    entries[index] = next;
-  } else {
-    entries = [...entries.slice(0, index + 1), next];
-    index += 1;
-  }
-  page.url = next;
-  navigating.type = null;
+  const finish = (/** @type {boolean} */ accepted) => {
+    if (accepted) {
+      if (options.replace) {
+        entries[index] = next;
+      } else {
+        entries = [...entries.slice(0, index + 1), next];
+        index += 1;
+      }
+      page.url = next;
+    }
+    navigating.type = null;
+  };
+  if (gate) return gate.then(finish);
+  finish(true);
   return Promise.resolve();
 }
 

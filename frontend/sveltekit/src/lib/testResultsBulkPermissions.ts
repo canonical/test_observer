@@ -5,12 +5,12 @@ import { userStore, type AuthStatus } from "$lib/stores/user.svelte";
 import type { Capability } from "$lib/testResultsBulk";
 
 export type BulkPermissionAction =
-  "attachmentRule" | "createIssue" | "lookupIssue";
+  "issueAttachment" | "attachmentRule" | "createIssue" | "lookupIssue";
 export interface BulkPermissions {
   readonly status: AuthStatus;
   /** Recheck after opening a dialog AND before submission. This gate is revoked
    * on cancellation or any subsequent session refresh, not a durable token. */
-  check(action: BulkPermissionAction): Capability<true>;
+  check(action: BulkPermissionAction, bulk?: boolean): Capability<true>;
 }
 
 /** /me exposes global team permissions; the server remains authoritative. */
@@ -23,7 +23,7 @@ export async function refreshBulkPermissions(
   const status = await pending;
   return Object.freeze({
     status,
-    check(action: BulkPermissionAction): Capability<true> {
+    check(action: BulkPermissionAction, bulk = true): Capability<true> {
       if (
         signal?.aborted ||
         version !== userStore.authorizationVersion ||
@@ -41,6 +41,10 @@ export async function refreshBulkPermissions(
         return { ok: true, value: true };
       const required: string[] = [];
       switch (action) {
+        case "issueAttachment":
+          required.push("change_issue_attachment");
+          if (bulk) required.push("change_issue_attachment_bulk");
+          break;
         case "attachmentRule":
           required.push("change_attachment_rule");
           break;
