@@ -52,6 +52,7 @@ def post_results(
 ):
     test_execution = lock_test_execution(db, id)
     upsert_test_results(db, test_execution, request)
+    db.commit()
 
 
 def lock_test_execution(db: Session, id: int) -> TestExecution:
