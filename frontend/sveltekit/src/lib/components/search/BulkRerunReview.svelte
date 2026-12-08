@@ -489,6 +489,9 @@
               type="text"
               inputmode="numeric"
               aria-invalid={!priorityValid}
+              aria-describedby={!priorityValid
+                ? `${id}-priority-error`
+                : undefined}
               value={priority}
               oninput={(event) => {
                 priority = event.currentTarget.value;
@@ -523,6 +526,11 @@
               </p>
             </Popover>
           </div>
+          {#if !priorityValid}
+            <p id={`${id}-priority-error`}>
+              Enter a whole number from −1,000,000 to 1,000,000.
+            </p>
+          {/if}
         {/if}
         {#if target?.kind === "query"}
           <label class="option"
