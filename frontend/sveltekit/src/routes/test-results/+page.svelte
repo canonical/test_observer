@@ -926,6 +926,7 @@
 
         response = result;
         loadState = "loaded";
+        mutationRefresh = null;
       })
       .catch(async (requestError: unknown) => {
         if (
@@ -967,6 +968,7 @@
         }
         response = null;
         loadState = "failed";
+        mutationRefresh = null;
       });
     return () => controller.abort();
   });

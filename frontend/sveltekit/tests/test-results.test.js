@@ -3951,6 +3951,110 @@ void test("attach sends cross-page result IDs and refreshes the current page wit
   }
 });
 
+void test("a detach refresh retains the grid only until it returns no matches", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl("http://localhost/test-results?issues=42");
+  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+    admin: true,
+  });
+  const refresh = deferred();
+  let detached = false;
+  harness.setHandler((path, options) => {
+    if (path === "issues/42") return Promise.resolve({ id: 42 });
+    if (path === "issues/42/detach" && options.method === "POST") {
+      detached = true;
+      return Promise.resolve(null);
+    }
+    return detached
+      ? refresh.promise
+      : Promise.resolve(makePage([makeRow(1, "Last match")]));
+  });
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    const grid = target.querySelector(".sv-grid-root");
+    assert.ok(grid);
+    clickButton(target, '[aria-label="Select row"]');
+    await settlePromises();
+    await openBulkMenu(target);
+    bulkButton(target, "Detach Issue…").click();
+    await settlePromises();
+    await chooseIssue42(target);
+    bulkButton(target, "Detach issue").click();
+    await settlePromises();
+    assert.equal(detached, true);
+    assert.equal(target.querySelector(".sv-grid-root"), grid);
+    assert.doesNotMatch(target.textContent, /No test results match/);
+    refresh.resolve(makePage([]));
+    await settlePromises();
+    assert.equal(target.querySelector(".sv-grid-root"), null);
+    assert.match(
+      target.textContent,
+      /No test results match the applied filters/,
+    );
+  } finally {
+    await unmountFromDocument(component, target);
+  }
+});
+
+void test("invalid rerun priority explains how to recover without opening an error modal", async () => {
+  assert.ok(harness);
+  harness.resetApi();
+  harness.resetAuth();
+  harness.resetSearchUrl("http://localhost/test-results?artefacts=one");
+  harness.setAuthHandler(() => Promise.resolve("authenticated"), {
+    admin: true,
+  });
+  harness.setHandler(() =>
+    Promise.resolve(makePage([makeRow(1, "One match")])),
+  );
+  const { component, target } = mountInDocument();
+  try {
+    await settlePromises();
+    clickButton(target, '[aria-label="Select row"]');
+    await settlePromises();
+    await openBulkMenu(target);
+    bulkButton(target, "Create Rerun Requests…").click();
+    await settlePromises();
+    const input = target.querySelector(
+      "dialog.bulk-rerun-review input.priority-input",
+    );
+    assert.ok(input);
+    const field = /** @type {HTMLInputElement} */ (
+      /** @type {unknown} */ (input)
+    );
+    const submit = bulkButton(target, "Create rerun requests");
+    for (const [value, valid] of /** @type {const} */ ([
+      ["1000001", false],
+      ["-1000001", false],
+      ["1.5", false],
+      ["", false],
+      ["-1000000", true],
+      ["1000000", true],
+    ])) {
+      field.value = value;
+      dispatchBrowserEvent(input, "input");
+      await settlePromises();
+      assert.equal(submit.disabled, !valid, value);
+      assert.equal(input.getAttribute("aria-invalid"), String(!valid));
+      const description = input.getAttribute("aria-describedby");
+      if (valid) assert.equal(description, null);
+      else {
+        assert.ok(description);
+        assert.equal(
+          target.querySelector(`[id="${description}"]`)?.textContent.trim(),
+          "Enter a whole number from −1,000,000 to 1,000,000.",
+        );
+      }
+      assert.equal(target.querySelector("dialog.error-dialog[open]"), null);
+    }
+  } finally {
+    await unmountFromDocument(component, target);
+  }
+});
+
 for (const action of ["Attach", "Detach"]) {
   void test(`${action} issue lookup and submission failures appear only in the error modal`, async () => {
     assert.ok(harness);
