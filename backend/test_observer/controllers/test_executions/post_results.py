@@ -29,6 +29,7 @@ from test_observer.controllers.issues.attachment_rules_logic import (
 from test_observer.controllers.test_executions.models import TestResultRequest
 from test_observer.data_access.models import (
     ArtefactBuild,
+    IssueTestResultAttachment,
     TestCase,
     TestExecution,
     TestResult,
@@ -73,7 +74,12 @@ def post_results(
             TestResult.test_execution_id == test_execution.id,
             TestCase.name.in_({result.name for result in request}),
         )
-        .options(selectinload(TestResult.test_case))
+        .options(
+            selectinload(TestResult.test_case),
+            selectinload(TestResult.issue_attachments).selectinload(IssueTestResultAttachment.issue),
+        )
+        # Rows from before the execution lock may be duplicated; the newest wins.
+        .order_by(TestResult.id)
     ):
         existing_results[existing.test_case_id] = existing
 
