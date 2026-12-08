@@ -34,7 +34,7 @@
   button {
     padding: 0.125rem 0.25rem;
     border: 0;
-    color: var(--lp-color-text-link, #06c);
+    color: var(--color-text-link);
     background: transparent;
     font: inherit;
     text-decoration: underline;
