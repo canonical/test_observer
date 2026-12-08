@@ -24,7 +24,12 @@ from test_observer.common import metric_collectors
 from test_observer.common.config import METRICS_INIT_DAYS
 from test_observer.common.enums import Permission
 from test_observer.common.metric_collectors import _get_base_metric_labels
-from test_observer.data_access.models import TestExecution, TestResult
+from test_observer.data_access.models import (
+    Issue,
+    IssueTestResultAttachment,
+    TestExecution,
+    TestResult,
+)
 from tests.asserts import assert_fails_validation
 from tests.conftest import make_authenticated_request
 from tests.data_generator import DataGenerator
@@ -200,10 +205,10 @@ def test_overwrites_result_if_matching_case_name(test_client: TestClient, test_e
     _assert_results(request2, test_execution.test_results)
 
 
-def _post(test_client: TestClient, test_execution: TestExecution, name: str, status: str) -> None:
+def _post(test_client: TestClient, test_execution: TestExecution, name: str, status: str, **extra: str) -> None:
     response = make_authenticated_request(
         lambda: test_client.post(
-            f"/v1/test-executions/{test_execution.id}/test-results", json=[{"name": name, "status": status}]
+            f"/v1/test-executions/{test_execution.id}/test-results", json=[{"name": name, "status": status, **extra}]
         ),
         Permission.change_test,
     )
@@ -215,7 +220,16 @@ def _gauge(metric: str, test_execution: TestExecution, name: str, status: str, *
     return REGISTRY.get_sample_value(metric, labels) or 0.0
 
 
-def test_reposting_results_keeps_metrics_correct(test_client: TestClient, test_execution: TestExecution):
+def _attach_issue(db_session: Session, generator: DataGenerator, test_result: TestResult) -> Issue:
+    issue = generator.gen_issue()
+    db_session.add(IssueTestResultAttachment(issue_id=issue.id, test_result_id=test_result.id))
+    db_session.commit()
+    return issue
+
+
+def test_reposting_updates_the_result_in_place(
+    test_client: TestClient, test_execution: TestExecution, db_session: Session, generator: DataGenerator
+):
     metadata = {"metadata_category": "k", "metadata_value": "v"}
     make_authenticated_request(
         lambda: test_client.patch(
@@ -223,6 +237,15 @@ def test_reposting_results_keeps_metrics_correct(test_client: TestClient, test_e
         ),
         Permission.change_test,
     )
+    _post(test_client, test_execution, "repost", "PASSED")
+    [result] = test_execution.test_results
+    result_id = result.id
+    issue = _attach_issue(db_session, generator, result)
+    triaged = {
+        "issue_source": issue.source.value,
+        "issue_project": issue.project,
+        "issue_key": issue.key,
+    }
 
     def counts() -> tuple[float, ...]:
         return (
@@ -230,45 +253,98 @@ def test_reposting_results_keeps_metrics_correct(test_client: TestClient, test_e
             _gauge("test_observer_test_results", test_execution, "repost", "FAILED"),
             _gauge("test_observer_test_results_metadata", test_execution, "repost", "PASSED", **metadata),
             _gauge("test_observer_test_results_metadata", test_execution, "repost", "FAILED", **metadata),
+            _gauge("test_observer_test_results_triaged", test_execution, "repost", "PASSED", **triaged),
+            _gauge("test_observer_test_results_triaged", test_execution, "repost", "FAILED", **triaged),
         )
 
-    # The registry is shared across tests, so compare against the starting values
     start = counts()
 
-    for status, expected in [("PASSED", (1, 0, 1, 0)), ("PASSED", (1, 0, 1, 0)), ("FAILED", (0, 1, 0, 1))]:
+    # The registry is shared across tests, so compare against the starting values
+    for status, expected in [("PASSED", (0, 0, 0, 0, 0, 0)), ("FAILED", (-1, 1, -1, 1, -1, 1))]:
         _post(test_client, test_execution, "repost", status)
+        db_session.expire_all()
         assert tuple(now - before for now, before in zip(counts(), start, strict=True)) == expected
+        [result] = test_execution.test_results
+        assert result.id == result_id
+        assert result.status == status
+        assert [attachment.issue_id for attachment in result.issue_attachments] == [issue.id]
 
 
-def test_replacing_a_result_older_than_the_metrics_window_does_not_decrement(
+def test_reposting_updates_comment_and_io_log(test_client: TestClient, test_execution: TestExecution):
+    _post(test_client, test_execution, "fields", "FAILED", comment="a", io_log="b")
+    _post(test_client, test_execution, "fields", "FAILED", comment="c", io_log="d")
+
+    [result] = test_execution.test_results
+    assert (result.comment, result.io_log) == ("c", "d")
+
+
+def test_duplicate_names_in_one_request_keep_the_last(test_client: TestClient, test_execution: TestExecution):
+    response = make_authenticated_request(
+        lambda: test_client.post(
+            f"/v1/test-executions/{test_execution.id}/test-results",
+            json=[{"name": "dup", "status": "PASSED"}, {"name": "dup", "status": "FAILED"}],
+        ),
+        Permission.change_test,
+    )
+
+    assert response.status_code == 200
+    [result] = test_execution.test_results
+    assert result.status == "FAILED"
+
+
+def test_changing_the_status_applies_attachment_rules(
+    test_client: TestClient, test_execution: TestExecution, generator: DataGenerator, db_session: Session
+):
+    issue = generator.gen_issue()
+    make_authenticated_request(
+        lambda: test_client.post(
+            f"/v1/issues/{issue.id}/attachment-rules",
+            json={
+                "enabled": True,
+                "families": [test_execution.artefact_build.artefact.family],
+                "test_result_statuses": ["FAILED"],
+            },
+        ),
+        Permission.change_attachment_rule,
+    )
+    _post(test_client, test_execution, "rule", "PASSED")
+    assert test_execution.test_results[0].issue_attachments == []
+
+    _post(test_client, test_execution, "rule", "FAILED")
+
+    db_session.expire_all()
+    assert [a.issue_id for a in test_execution.test_results[0].issue_attachments] == [issue.id]
+
+
+def test_changing_the_status_of_a_result_older_than_the_metrics_window_does_not_touch_gauges(
     test_client: TestClient, test_execution: TestExecution, db_session: Session
 ):
     _post(test_client, test_execution, "old", "PASSED")
-    start = _gauge("test_observer_test_results", test_execution, "old", "PASSED")
     [result] = test_execution.test_results
     result.created_at = datetime.now() - timedelta(days=METRICS_INIT_DAYS + 1)
     db_session.commit()
+    start = [_gauge("test_observer_test_results", test_execution, "old", s) for s in ("PASSED", "FAILED")]
 
     _post(test_client, test_execution, "old", "FAILED")
 
-    # The initializer would not have counted the old result, so it must not go negative
-    assert _gauge("test_observer_test_results", test_execution, "old", "PASSED") == start
+    # The initializer would not have counted the old result, so neither gauge moves
+    assert [_gauge("test_observer_test_results", test_execution, "old", s) for s in ("PASSED", "FAILED")] == start
 
 
-def test_replacing_a_result_from_before_startup_with_metrics_init_disabled_does_not_decrement(
+def test_changing_the_status_of_a_result_from_before_startup_with_metrics_init_disabled_does_not_touch_gauges(
     test_client: TestClient, test_execution: TestExecution, db_session: Session, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(metric_collectors, "METRICS_INIT_ENABLED", False)
     _post(test_client, test_execution, "uninitialised", "PASSED")
-    start = _gauge("test_observer_test_results", test_execution, "uninitialised", "PASSED")
     [result] = test_execution.test_results
     result.created_at = datetime.now() - timedelta(days=1)
     db_session.commit()
+    start = [_gauge("test_observer_test_results", test_execution, "uninitialised", s) for s in ("PASSED", "FAILED")]
 
-    _post(test_client, test_execution, "uninitialised", "PASSED")
+    _post(test_client, test_execution, "uninitialised", "FAILED")
 
-    # Nothing counted the old result, so only the replacement is added
-    assert _gauge("test_observer_test_results", test_execution, "uninitialised", "PASSED") == start + 1
+    now = [_gauge("test_observer_test_results", test_execution, "uninitialised", s) for s in ("PASSED", "FAILED")]
+    assert now == start
 
 
 def test_apply_test_result_attachment_rules(

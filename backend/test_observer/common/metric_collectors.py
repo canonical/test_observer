@@ -16,6 +16,8 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from prometheus_client import Gauge
+
 from test_observer.common.metrics import (
     test_results,
     test_results_metadata,
@@ -31,6 +33,7 @@ if TYPE_CHECKING:
         TestExecution,
         TestResult,
     )
+    from test_observer.data_access.models_enums import TestResultStatus
 
 from test_observer.common.config import METRICS_INIT_ENABLED
 from test_observer.common.metrics_initializer import _get_cutoff_date
@@ -81,8 +84,10 @@ def _is_counted_in_metrics(test_result: "TestResult") -> bool:
     """
     Whether the gauges include the result.
 
-    The initializer skips results older than its window, or all results
-    from before this process started when it is disabled.
+    This is an approximation of what this process has counted: the initializer
+    skips results older than METRICS_INIT_DAYS (or all pre-existing results when
+    disabled), while live increments are never aged out of a long-running process.
+    Status changes of results outside the window are therefore not reflected.
     """
     if not METRICS_INIT_ENABLED and test_result.created_at <= _PROCESS_STARTED_AT:
         return False
@@ -103,17 +108,31 @@ def _adjust_metadata_metric(test_execution: "TestExecution", test_name: str, sta
         ).inc(delta)
 
 
-def remove_test_result_metric(test_execution: "TestExecution", test_result: "TestResult") -> None:
-    """Undo update_test_results_metric for a result that is being replaced."""
+def update_test_result_status_metric(
+    test_execution: "TestExecution", test_result: "TestResult", old_status: "TestResultStatus"
+) -> None:
+    """Move a result's gauges (including its triaged ones) from old_status to its current status."""
     if not _is_counted_in_metrics(test_result):
         return
 
-    test_results.labels(
-        **_get_base_metric_labels(test_execution),
-        test_name=test_result.test_case.name,
-        status=test_result.status.value,
-    ).dec()
-    _adjust_metadata_metric(test_execution, test_result.test_case.name, test_result.status.value, -1)
+    base_labels = _get_base_metric_labels(test_execution)
+    test_name = test_result.test_case.name
+    for status, delta in ((old_status, -1), (test_result.status, 1)):
+        test_results.labels(**base_labels, test_name=test_name, status=status.value).inc(delta)
+        _adjust_metadata_metric(test_execution, test_name, status.value, delta)
+        for attachment in test_result.issue_attachments:
+            _triaged_metric(base_labels, test_name, status, attachment.issue).inc(delta)
+
+
+def _triaged_metric(base_labels: dict[str, str], test_name: str, status: "TestResultStatus", issue: "Issue") -> Gauge:
+    return test_results_triaged.labels(
+        **base_labels,
+        test_name=test_name,
+        status=status.value,
+        issue_source=issue.source.value,
+        issue_project=issue.project,
+        issue_key=issue.key,
+    )
 
 
 def update_triaged_results_metric(
@@ -131,14 +150,7 @@ def update_triaged_results_metric(
     test_execution = test_result.test_execution
     base_labels = _get_base_metric_labels(test_execution)
 
-    metric = test_results_triaged.labels(
-        **base_labels,
-        test_name=test_result.test_case.name,
-        status=test_result.status.value,
-        issue_source=issue.source.value,
-        issue_project=issue.project,
-        issue_key=issue.key,
-    )
+    metric = _triaged_metric(base_labels, test_result.test_case.name, test_result.status, issue)
     if increment:
         metric.inc()
     else:
