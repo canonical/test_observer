@@ -292,14 +292,23 @@ def seed_performance_data(connection: Connection, profile: PerformanceProfile, *
     case_names = [
         f"{NAME_PREFIX}/suite-{index % 12:02d}/case-{index:04d}" for index in range(profile.results_per_execution)
     ]
-    case_ids = _insert_returning_ids(
-        connection,
-        TestCase,
-        [
-            {"name": name, "category": name.split("/")[1], "template_id": "", **_timestamps(ANCHOR)}
-            for name in case_names
-        ],
-    )
+    case_ids_by_family = {
+        family: _insert_returning_ids(
+            connection,
+            TestCase,
+            [
+                {
+                    "name": name,
+                    "category": name.split("/")[1],
+                    "template_id": "",
+                    "family": family,
+                    **_timestamps(ANCHOR),
+                }
+                for name in case_names
+            ],
+        )
+        for family in FAMILIES
+    }
 
     artefact_rows: list[dict[str, Any]] = []
     for family in FAMILIES:
@@ -353,6 +362,8 @@ def seed_performance_data(connection: Connection, profile: PerformanceProfile, *
         for architecture in architectures
     ]
     build_ids = _insert_returning_ids(connection, ArtefactBuild, build_rows)
+    build_families = [artefact_row["family"] for artefact_row in artefact_rows for _ in architectures]
+    family_by_build_id = dict(zip(build_ids, build_families, strict=True))
 
     review_rows: list[dict[str, Any]] = []
     execution_rows: list[dict[str, Any]] = []
@@ -394,7 +405,10 @@ def seed_performance_data(connection: Connection, profile: PerformanceProfile, *
 
     # Decide every result's status first so each execution's status matches its results.
     statuses_per_execution = [
-        [TestResultStatus.FAILED if rng.random() < profile.failure_rate else TestResultStatus.PASSED for _ in case_ids]
+        [
+            TestResultStatus.FAILED if rng.random() < profile.failure_rate else TestResultStatus.PASSED
+            for _ in case_names
+        ]
         for _ in execution_rows
     ]
     for row, statuses in zip(execution_rows, statuses_per_execution, strict=True):
@@ -409,6 +423,7 @@ def seed_performance_data(connection: Connection, profile: PerformanceProfile, *
         for execution_id, execution_row, statuses in zip(
             execution_ids, execution_rows, statuses_per_execution, strict=True
         ):
+            case_ids = case_ids_by_family[family_by_build_id[execution_row["artefact_build_id"]]]
             for case_id, case_name, status in zip(case_ids, case_names, statuses, strict=True):
                 io_log = logs.log(case_name, status)
                 log_bytes += len(io_log)
@@ -431,7 +446,7 @@ def seed_performance_data(connection: Connection, profile: PerformanceProfile, *
         builds=len(build_ids),
         environments=len(environment_ids),
         executions=len(execution_ids),
-        results=len(execution_ids) * len(case_ids),
+        results=len(execution_ids) * len(case_names),
         attachments=attachments,
         io_log_bytes=log_bytes,
         seconds=round(time.monotonic() - started, 1),

@@ -322,11 +322,13 @@ class DataGenerator:
         name: str = "camera/detect",
         category: str = "camera",
         template_id: str = "",
+        family: str = "snap",
     ) -> TestCase:
         test_case = TestCase(
             name=name,
             category=category,
             template_id=template_id,
+            family=family,
         )
         self._add_object(test_case)
         return test_case
