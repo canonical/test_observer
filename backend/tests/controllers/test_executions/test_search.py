@@ -119,7 +119,7 @@ class TestSearchTestExecutions:
 
         te = generator.gen_test_execution(build, env)
         tr1 = generator.gen_test_result(tc, te)
-        tr2 = generator.gen_test_result(tc, te)
+        tr2 = generator.gen_test_result(generator.gen_test_case(name=_uid("tc")), te)
 
         response = make_authenticated_request(
             lambda: test_client.get(f"/v1/test-executions?test_result={tr1.id}"),
@@ -447,8 +447,8 @@ class TestSearchTestExecutions:
 
         te = generator.gen_test_execution(build, env)
         tr1 = generator.gen_test_result(tc, te)
-        tr2 = generator.gen_test_result(tc, te)
-        tr3 = generator.gen_test_result(tc, te)
+        tr2 = generator.gen_test_result(generator.gen_test_case(name=_uid("tc")), te)
+        tr3 = generator.gen_test_result(generator.gen_test_case(name=_uid("tc")), te)
 
         response = make_authenticated_request(
             lambda: test_client.get(f"/v1/test-executions?test_result={tr1.id}&test_result={tr2.id}"),
@@ -465,11 +465,10 @@ class TestSearchTestExecutions:
         artefact = generator.gen_artefact(name=_uid("artefact"))
         build = generator.gen_artefact_build(artefact)
         env = generator.gen_environment()
-        tc = generator.gen_test_case(name=_uid("tc"))
         te = generator.gen_test_execution(build, env)
 
         for _ in range(5):
-            generator.gen_test_result(tc, te)
+            generator.gen_test_result(generator.gen_test_case(name=_uid("tc")), te)
 
         response = make_authenticated_request(
             lambda: test_client.get(f"/v1/test-executions?artefacts={artefact.name}&limit=2"),

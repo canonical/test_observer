@@ -13,7 +13,9 @@
 # SPDX-FileCopyrightText: Copyright 2023 Canonical Ltd.
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import logging
 from collections import defaultdict
+from typing import Protocol, TypeVar
 
 from sqlalchemy import delete, desc, func, or_, over, select
 from sqlalchemy.orm import Session
@@ -27,6 +29,29 @@ from test_observer.data_access.models import (
     TestExecution,
     TestResult,
 )
+
+logger = logging.getLogger(__name__)
+
+
+class _Named(Protocol):
+    name: str
+
+
+_NamedT = TypeVar("_NamedT", bound=_Named)
+
+
+def collapse_repeated_test_names(test_execution_id: int, results: list[_NamedT]) -> list[_NamedT]:
+    """Keep one result per test name: the last submitted, in first-seen order."""
+    collapsed: dict[str, _NamedT] = {}
+    for result in results:
+        if result.name in collapsed:
+            logger.warning(
+                "Test execution %s: test case %r was submitted more than once, keeping the last",
+                test_execution_id,
+                result.name,
+            )
+        collapsed[result.name] = result
+    return list(collapsed.values())
 
 
 def delete_previous_results(

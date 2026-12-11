@@ -392,18 +392,52 @@ def test_reposting_updates_comment_and_io_log(test_client: TestClient, test_exec
     assert (result.comment, result.io_log) == ("c", "d")
 
 
-def test_duplicate_names_in_one_request_keep_the_last(test_client: TestClient, test_execution: TestExecution):
+def test_duplicate_names_in_one_request_keep_the_last(
+    test_client: TestClient, test_execution: TestExecution, generator: DataGenerator, db_session: Session
+):
+    issue = generator.gen_issue()
+    make_authenticated_request(
+        lambda: test_client.post(
+            f"/v1/issues/{issue.id}/attachment-rules",
+            json={
+                "enabled": True,
+                "families": [test_execution.artefact_build.artefact.family],
+                "test_result_statuses": ["FAILED"],
+            },
+        ),
+        Permission.change_attachment_rule,
+    )
+    before = (
+        _gauge("test_observer_test_results", test_execution, "dup", "FAILED"),
+        _gauge("test_observer_test_results", test_execution, "dup", "PASSED"),
+    )
+
     response = make_authenticated_request(
         lambda: test_client.post(
             f"/v1/test-executions/{test_execution.id}/test-results",
-            json=[{"name": "dup", "status": "PASSED"}, {"name": "dup", "status": "FAILED"}],
+            json=[
+                {"name": "dup", "status": "FAILED"},
+                {"name": "other", "status": "PASSED"},
+                {"name": "dup", "status": "PASSED", "comment": "last"},
+            ],
         ),
         Permission.change_test,
     )
 
     assert response.status_code == 200
-    [result] = test_execution.test_results
-    assert result.status == "FAILED"
+    db_session.expire_all()
+    results = {result.test_case.name: result for result in test_execution.test_results}
+    assert list(results) == ["dup", "other"]
+    assert (results["dup"].status, results["dup"].comment) == ("PASSED", "last")
+    # The discarded FAILED value must not trigger the rule or the metrics
+    assert results["dup"].issue_attachments == []
+    assert (
+        _gauge("test_observer_test_results", test_execution, "dup", "FAILED"),
+        _gauge("test_observer_test_results", test_execution, "dup", "PASSED"),
+    ) == (
+        before[0],
+        before[1] + 1,
+    )
 
 
 def test_changing_the_status_applies_attachment_rules(
