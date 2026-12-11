@@ -38,7 +38,7 @@ def upgrade() -> None:
     # Attachments are locked too, so none can be added to a row about to be deleted.
     op.execute("LOCK TABLE test_result, issue_test_result_attachment IN SHARE ROW EXCLUSIVE MODE")
 
-    # Keep the newest row of each duplicated group. Issue attachments of the
+    # Keep the newest row (by created_at, then id) of each duplicated group. Issue attachments of the
     # older rows move to it, unless it already has an attachment to that issue.
     op.execute(
         """
@@ -48,7 +48,7 @@ def upgrade() -> None:
             SELECT
                 id,
                 first_value(id) OVER (
-                    PARTITION BY test_execution_id, test_case_id ORDER BY id DESC
+                    PARTITION BY test_execution_id, test_case_id ORDER BY created_at DESC, id DESC
                 ) AS keep_id
             FROM test_result
         ) AS ranked
