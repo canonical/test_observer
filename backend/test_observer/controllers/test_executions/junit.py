@@ -89,11 +89,16 @@ def _children(element: Element, name: str) -> list[Element]:
     return [child for child in element if _local_name(child) == name]
 
 
-def _parse_testsuite(suite: Element, parsed: ParsedJUnit) -> None:
-    category = suite.get("name", "")
-
-    # Visit children in document order so that, with duplicate names, the last one in the file wins
-    for child in suite:
+def _parse_testsuite(root_suite: Element, parsed: ParsedJUnit) -> None:
+    # Iterative so deeply nested suites cannot hit the recursion limit
+    stack = [(root_suite.get("name", ""), iter(root_suite))]
+    while stack:
+        category, children = stack[-1]
+        # Visit children in document order so that, with duplicate names, the last one in the file wins
+        child = next(children, None)
+        if child is None:
+            stack.pop()
+            continue
         match _local_name(child):
             case "properties":
                 for prop in _children(child, "property"):
@@ -101,7 +106,7 @@ def _parse_testsuite(suite: Element, parsed: ParsedJUnit) -> None:
             case "testcase":
                 _parse_testcase(child, category, parsed)
             case "testsuite":
-                _parse_testsuite(child, parsed)
+                stack.append((child.get("name", ""), iter(child)))
 
 
 def _add_metadata(prop: Element, parsed: ParsedJUnit) -> None:
