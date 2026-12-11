@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="1" skipped="2" tests="7" time="0.025" timestamp="2026-12-07T09:05:51.963935-07:00" hostname="host"><properties><property name="charm_qa:charm" value="postgresql-k8s" /><property name="charm_qa:warning" value="slow, &quot;quoted&quot; &amp; &lt;odd&gt;" /><property name="charm_qa:warning" value="second warning" /><property name="charm_qa:juju" value="[&quot;3.6.1&quot;]" /></properties><testcase classname="samples.test_sample.TestDb" name="test_ok" file="samples/test_sample.py" line="19" time="0.003"><properties><property name="charm_qa:ignored" value="testcase-level" /></properties><system-out>--------------------------------- Captured Out ---------------------------------
+hello stdout
+
+</system-out></testcase><testcase classname="samples.test_sample.TestDb" name="test_fail" file="samples/test_sample.py" line="23" time="0.000"><failure message="AssertionError: one is not two&#10;assert 1 == 2">self = &lt;test_sample.TestDb object at 0x727d0ea2df10&gt;
+
+    def test_fail(self):
+        print("about to fail")
+&gt;       assert 1 == 2, "one is not two"
+E       AssertionError: one is not two
+E       assert 1 == 2
+
+../../samples/test_sample.py:26: AssertionError</failure><system-out>--------------------------------- Captured Out ---------------------------------
+about to fail
+
+</system-out></testcase><testcase classname="samples.test_sample.TestDb" name="test_skip" file="samples/test_sample.py" line="27" time="0.000"><skipped type="pytest.skip" message="not today">/work/test_sample.py:28: not today</skipped><system-out>--------------------------------- Captured Out ---------------------------------
+
+</system-out><system-out>--------------------------------- Captured Out ---------------------------------
+
+</system-out></testcase><testcase classname="samples.test_sample.TestDb" name="test_xfail" file="samples/test_sample.py" line="31" time="0.000"><skipped type="pytest.xfail" message="known" /><system-out>--------------------------------- Captured Out ---------------------------------
+
+</system-out></testcase><testcase classname="samples.test_sample.TestDb" name="test_error_teardown" file="samples/test_sample.py" line="35" time="0.000"><error message="failed on teardown with &quot;RuntimeError: teardown boom&quot;">@pytest.fixture
+    def broken_teardown():
+        yield
+&gt;       raise RuntimeError("teardown boom")
+E       RuntimeError: teardown boom
+
+../../samples/test_sample.py:16: RuntimeError</error><system-out>--------------------------------- Captured Out ---------------------------------
+passed body
+
+</system-out></testcase><testcase classname="samples.test_sample" name="test_unicode_ü" file="samples/test_sample.py" line="39" time="0.000"><system-out>--------------------------------- Captured Out ---------------------------------
+ünïcode ✓
+
+</system-out></testcase></testsuite></testsuites>
