@@ -23,6 +23,7 @@ from . import (  # noqa: F401
     start_test,
     status_update,
     test_execution,
+    upload_junit,
 )
 from .router import router
 
