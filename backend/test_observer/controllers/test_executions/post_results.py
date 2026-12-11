@@ -14,11 +14,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 from fastapi import Depends, HTTPException, Security
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, selectinload
 
 from test_observer.common.enums import Permission
 from test_observer.common.metric_collectors import (
+    update_test_result_status_metric,
     update_test_results_metric,
 )
 from test_observer.common.permissions import permission_checker
@@ -28,6 +29,7 @@ from test_observer.controllers.issues.attachment_rules_logic import (
 from test_observer.controllers.test_executions.models import TestResultRequest
 from test_observer.data_access.models import (
     ArtefactBuild,
+    IssueTestResultAttachment,
     TestCase,
     TestExecution,
     TestResult,
@@ -64,6 +66,26 @@ def post_results(
     if test_execution is None:
         raise HTTPException(status_code=404, detail="TestExecution not found")
 
+    # Process each test case once, using its last submission and keeping first-seen order
+    request = list({result.name: result for result in request}.values())
+
+    existing_results: dict[int, TestResult] = {}
+    for existing in db.scalars(
+        select(TestResult)
+        .join(TestCase)
+        .where(
+            TestResult.test_execution_id == test_execution.id,
+            TestCase.name.in_({result.name for result in request}),
+        )
+        .options(
+            selectinload(TestResult.test_case),
+            selectinload(TestResult.issue_attachments).selectinload(IssueTestResultAttachment.issue),
+        )
+        # Rows from before the execution lock may be duplicated; the newest wins.
+        .order_by(TestResult.id)
+    ):
+        existing_results[existing.test_case_id] = existing
+
     for result in request:
         test_case = get_or_create(
             db,
@@ -83,25 +105,40 @@ def post_results(
         if result.template_id and test_case.template_id != result.template_id:
             test_case.template_id = result.template_id
 
-        db.execute(
-            delete(TestResult).where(
-                TestResult.test_execution_id == test_execution.id,
-                TestResult.test_case_id == test_case.id,
+        test_result = existing_results.get(test_case.id)
+        if test_result is None:
+            test_result = TestResult(
+                test_execution=test_execution,
+                test_case=test_case,
+                status=result.status,
+                comment=result.comment,
+                io_log=result.io_log,
             )
-        )
+            db.add(test_result)
+            db.flush()
+            existing_results[test_case.id] = test_result
+            apply_test_result_attachment_rules(db, test_result)
+            update_test_results_metric(test_execution, test_case, result)
+            continue
 
-        test_result = TestResult(
-            test_execution=test_execution,
-            test_case=test_case,
-            status=result.status,
-            comment=result.comment,
-            io_log=result.io_log,
-        )
+        # Update in place so the result keeps its id; an identical re-post changes nothing
+        if (test_result.status, test_result.comment, test_result.io_log) == (
+            result.status,
+            result.comment,
+            result.io_log,
+        ):
+            continue
 
-        db.add(test_result)
+        # The new result may not be what was triaged, so start untriaged and let the rules decide
+        old_status = test_result.status
+        cleared_issues = [attachment.issue for attachment in test_result.issue_attachments]
+        db.execute(delete(IssueTestResultAttachment).where(IssueTestResultAttachment.test_result_id == test_result.id))
+        db.expire(test_result, ["issue_attachments"])
+        test_result.status = result.status
+        test_result.comment = result.comment
+        test_result.io_log = result.io_log
         db.flush()
+        update_test_result_status_metric(test_execution, test_result, old_status, cleared_issues)
         apply_test_result_attachment_rules(db, test_result)
-
-        update_test_results_metric(test_execution, test_case, result)
 
     db.commit()

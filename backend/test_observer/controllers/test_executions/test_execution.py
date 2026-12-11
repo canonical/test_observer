@@ -103,8 +103,8 @@ def patch_test_execution(
         test_execution.ci_link = str(request.ci_link)
 
     if request.execution_metadata is not None:
-        _add_execution_metadata(test_execution, request.execution_metadata, db)
-        update_execution_metadata_metric(test_execution, request.execution_metadata)
+        added_metadata = _add_execution_metadata(test_execution, request.execution_metadata, db)
+        update_execution_metadata_metric(test_execution, added_metadata)
 
     _set_test_execution_status(request, test_execution)
 
@@ -140,13 +140,14 @@ def _add_execution_metadata(
     test_execution: TestExecution,
     execution_metadata: ExecutionMetadata,
     db: Session,
-) -> None:
+) -> ExecutionMetadata:
+    """Attach the metadata to the execution, returning only what wasn't attached already."""
     # Unpack metadata into list of tuples
     execution_metadata_rows = execution_metadata.to_rows()
 
     # Exit if none given
     if len(execution_metadata_rows) == 0:
-        return
+        return ExecutionMetadata()
 
     # Create any missing execution metadata
     db.execute(
@@ -178,7 +179,7 @@ def _add_execution_metadata(
     )
 
     # Attach any missing execution metadata to the test execution
-    db.execute(
+    attached_ids = db.scalars(
         pg_insert(test_execution_metadata_association_table)
         .values(
             [
@@ -190,4 +191,9 @@ def _add_execution_metadata(
             ]
         )
         .on_conflict_do_nothing()
+        .returning(test_execution_metadata_association_table.c.test_execution_metadata_id)
+    ).all()
+
+    return ExecutionMetadata.from_rows(
+        db.query(TestExecutionMetadata).filter(TestExecutionMetadata.id.in_(attached_ids)).all()
     )
