@@ -43,16 +43,16 @@ def migration_context(db_url: str) -> Generator[tuple[Engine, Config], None, Non
         drop_database(url)
 
 
-def _insert_result(connection: Connection, id: int, execution: int, case: int) -> None:
+def _insert_result(connection: Connection, id: int, execution: int, case: int, age_days: int = 0) -> None:
     connection.execute(
         text(
             """
             INSERT INTO test_result
                 (id, status, comment, io_log, test_execution_id, test_case_id, created_at, updated_at)
-            VALUES (:id, 'PASSED', '', '', :execution, :case, now(), now())
+            VALUES (:id, 'PASSED', '', '', :execution, :case, now() - :age * interval '1 day', now())
             """
         ),
-        {"id": id, "execution": execution, "case": case},
+        {"id": id, "execution": execution, "case": case, "age": age_days},
     )
 
 
@@ -84,6 +84,8 @@ def test_keeps_newest_duplicate_moves_attachments_and_adds_constraint(
         connection.execute(text("SET session_replication_role = replica"))
         for result_id, case in [(1, 10), (2, 10), (3, 10), (4, 11), (5, 12), (6, 12)]:
             _insert_result(connection, result_id, 1, case)
+        # The newest is decided by created_at first: id 6 is the higher id but the older row
+        connection.execute(text("UPDATE test_result SET created_at = now() - interval '1 day' WHERE id = 6"))
         _insert_result(connection, 7, 2, 10)
         # Issue 100 is on two older rows and 101 on the kept row: moved once,
         # and not moved when the kept row already has it.
@@ -96,7 +98,7 @@ def test_keeps_newest_duplicate_moves_attachments_and_adds_constraint(
     command.upgrade(config, TARGET_REV)
 
     with engine.connect() as connection:
-        assert list(connection.scalars(text("SELECT id FROM test_result ORDER BY id"))) == [3, 4, 6, 7]
+        assert list(connection.scalars(text("SELECT id FROM test_result ORDER BY id"))) == [3, 4, 5, 7]
         attachments = connection.execute(
             text("SELECT issue_id, test_result_id FROM issue_test_result_attachment ORDER BY issue_id, test_result_id")
         ).all()
