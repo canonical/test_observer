@@ -101,6 +101,13 @@ def test_duplicate_across_nested_suites_keeps_the_last_in_document_order():
     assert [(r.name, r.category, r.status) for r in parsed.test_results] == [("t", "", TestResultStatus.FAILED)]
 
 
+def test_deeply_nested_suites_do_not_hit_the_recursion_limit():
+    depth = 5000
+    document = b"<testsuite>" * depth + b'<testcase name="deep"/>' + b"</testsuite>" * depth
+
+    assert [r.name for r in parse_junit(document).test_results] == ["deep"]
+
+
 def test_testcase_properties_are_ignored():
     parsed = parse_junit(
         b'<testsuite><testcase name="t"><properties><property name="k" value="v"/></properties></testcase></testsuite>'
