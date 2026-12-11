@@ -75,7 +75,10 @@ def upgrade() -> None:
     )
     op.execute("DELETE FROM test_result WHERE id IN (SELECT old_id FROM test_result_duplicate)")
 
-    op.create_unique_constraint(CONSTRAINT, "test_result", ["test_execution_id", "test_case_id"])
+    # Build the index under the SHARE lock (reads continue), then attach it as
+    # the constraint, which only needs a brief ACCESS EXCLUSIVE lock.
+    op.create_index(CONSTRAINT, "test_result", ["test_execution_id", "test_case_id"], unique=True)
+    op.execute(f"ALTER TABLE test_result ADD CONSTRAINT {CONSTRAINT} UNIQUE USING INDEX {CONSTRAINT}")
 
 
 def downgrade() -> None:
