@@ -227,6 +227,29 @@ def _attach_issue(db_session: Session, generator: DataGenerator, test_result: Te
     return issue
 
 
+def test_duplicate_names_are_processed_once_using_the_last(
+    test_client: TestClient, test_execution: TestExecution, db_session: Session, generator: DataGenerator
+):
+    result_id, issue, gauges = _setup_triaged_result(
+        test_client, test_execution, db_session, generator, "twice", "PASSED"
+    )
+
+    response = make_authenticated_request(
+        lambda: test_client.post(
+            f"/v1/test-executions/{test_execution.id}/test-results",
+            json=[{"name": "twice", "status": "FAILED"}, {"name": "twice", "status": "PASSED"}],
+        ),
+        Permission.change_test,
+    )
+
+    assert response.status_code == 200
+    db_session.expire_all()
+    [result] = test_execution.test_results
+    assert result.id == result_id
+    assert [a.issue_id for a in result.issue_attachments] == [issue.id]
+    assert gauges.delta() == (0, 0, 0, 0, 0, 0)
+
+
 def _create_rule(test_client: TestClient, test_execution: TestExecution, issue: Issue, status: str) -> None:
     make_authenticated_request(
         lambda: test_client.post(

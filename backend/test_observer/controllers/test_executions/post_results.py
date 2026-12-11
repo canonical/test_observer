@@ -66,6 +66,9 @@ def post_results(
     if test_execution is None:
         raise HTTPException(status_code=404, detail="TestExecution not found")
 
+    # Process each test case once, using its last submission and keeping first-seen order
+    request = list({result.name: result for result in request}.values())
+
     existing_results: dict[int, TestResult] = {}
     for existing in db.scalars(
         select(TestResult)
