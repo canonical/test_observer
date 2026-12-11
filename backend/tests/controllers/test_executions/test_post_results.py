@@ -227,47 +227,138 @@ def _attach_issue(db_session: Session, generator: DataGenerator, test_result: Te
     return issue
 
 
-def test_reposting_updates_the_result_in_place(
-    test_client: TestClient, test_execution: TestExecution, db_session: Session, generator: DataGenerator
-):
-    metadata = {"metadata_category": "k", "metadata_value": "v"}
+def _create_rule(test_client: TestClient, test_execution: TestExecution, issue: Issue, status: str) -> None:
+    make_authenticated_request(
+        lambda: test_client.post(
+            f"/v1/issues/{issue.id}/attachment-rules",
+            json={
+                "enabled": True,
+                "families": [test_execution.artefact_build.artefact.family],
+                "test_result_statuses": [status],
+            },
+        ),
+        Permission.change_attachment_rule,
+    )
+
+
+class _Gauges:
+    """Gauge deltas for one test case, since the shared registry keeps values across tests."""
+
+    def __init__(self, test_execution: TestExecution, name: str, issue: Issue) -> None:
+        self.test_execution = test_execution
+        self.name = name
+        self.metadata = {"metadata_category": "k", "metadata_value": "v"}
+        self.triaged = {"issue_source": issue.source.value, "issue_project": issue.project, "issue_key": issue.key}
+        self.start = self._read()
+
+    def _read(self) -> tuple[float, ...]:
+        gauges = []
+        for metric, extra in (
+            ("test_observer_test_results", {}),
+            ("test_observer_test_results_metadata", self.metadata),
+            ("test_observer_test_results_triaged", self.triaged),
+        ):
+            for status in ("PASSED", "FAILED"):
+                gauges.append(_gauge(metric, self.test_execution, self.name, status, **extra))
+        return tuple(gauges)
+
+    def delta(self) -> tuple[float, ...]:
+        return tuple(now - before for now, before in zip(self._read(), self.start, strict=True))
+
+
+# Gauge order: results, metadata, triaged; each PASSED then FAILED
+def _setup_triaged_result(
+    test_client: TestClient,
+    test_execution: TestExecution,
+    db_session: Session,
+    generator: DataGenerator,
+    name: str,
+    status: str,
+    **extra: str,
+) -> tuple[int, Issue, _Gauges]:
     make_authenticated_request(
         lambda: test_client.patch(
             f"/v1/test-executions/{test_execution.id}", json={"execution_metadata": {"k": ["v"]}}
         ),
         Permission.change_test,
     )
-    _post(test_client, test_execution, "repost", "PASSED")
+    _post(test_client, test_execution, name, status, **extra)
     [result] = test_execution.test_results
-    result_id = result.id
-    issue = _attach_issue(db_session, generator, result)
-    triaged = {
-        "issue_source": issue.source.value,
-        "issue_project": issue.project,
-        "issue_key": issue.key,
-    }
+    issue = generator.gen_issue()
+    db_session.add(IssueTestResultAttachment(issue_id=issue.id, test_result_id=result.id))
+    db_session.commit()
+    # The manual attachment is not counted by the gauges, so count it as a live attachment would be
+    metric_collectors.update_triaged_results_metric(result, issue)
+    return result.id, issue, _Gauges(test_execution, name, issue)
 
-    def counts() -> tuple[float, ...]:
-        return (
-            _gauge("test_observer_test_results", test_execution, "repost", "PASSED"),
-            _gauge("test_observer_test_results", test_execution, "repost", "FAILED"),
-            _gauge("test_observer_test_results_metadata", test_execution, "repost", "PASSED", **metadata),
-            _gauge("test_observer_test_results_metadata", test_execution, "repost", "FAILED", **metadata),
-            _gauge("test_observer_test_results_triaged", test_execution, "repost", "PASSED", **triaged),
-            _gauge("test_observer_test_results_triaged", test_execution, "repost", "FAILED", **triaged),
-        )
 
-    start = counts()
+def test_reposting_an_identical_result_changes_nothing(
+    test_client: TestClient, test_execution: TestExecution, db_session: Session, generator: DataGenerator
+):
+    result_id, issue, gauges = _setup_triaged_result(
+        test_client, test_execution, db_session, generator, "same", "PASSED", comment="c"
+    )
 
-    # The registry is shared across tests, so compare against the starting values
-    for status, expected in [("PASSED", (0, 0, 0, 0, 0, 0)), ("FAILED", (-1, 1, -1, 1, -1, 1))]:
-        _post(test_client, test_execution, "repost", status)
-        db_session.expire_all()
-        assert tuple(now - before for now, before in zip(counts(), start, strict=True)) == expected
-        [result] = test_execution.test_results
-        assert result.id == result_id
-        assert result.status == status
-        assert [attachment.issue_id for attachment in result.issue_attachments] == [issue.id]
+    _post(test_client, test_execution, "same", "PASSED", comment="c")
+
+    db_session.expire_all()
+    [result] = test_execution.test_results
+    assert result.id == result_id
+    assert [a.issue_id for a in result.issue_attachments] == [issue.id]
+    assert gauges.delta() == (0, 0, 0, 0, 0, 0)
+
+
+def test_changing_the_status_clears_the_attachments_and_moves_the_gauges(
+    test_client: TestClient, test_execution: TestExecution, db_session: Session, generator: DataGenerator
+):
+    result_id, issue, gauges = _setup_triaged_result(
+        test_client, test_execution, db_session, generator, "move", "PASSED"
+    )
+    rule_issue = generator.gen_issue(key="43")
+    _create_rule(test_client, test_execution, rule_issue, "FAILED")
+
+    _post(test_client, test_execution, "move", "FAILED")
+
+    db_session.expire_all()
+    [result] = test_execution.test_results
+    assert result.id == result_id
+    # The manual attachment is gone and the matching rule attached its own issue
+    assert [a.issue_id for a in result.issue_attachments] == [rule_issue.id]
+    # Rule-created attachments do not increment the triaged gauge (#1030)
+    assert gauges.delta() == (-1, 1, -1, 1, -1, 0)
+
+
+def test_changing_a_failed_result_to_passed_clears_the_rule_attachment(
+    test_client: TestClient, test_execution: TestExecution, db_session: Session, generator: DataGenerator
+):
+    issue = generator.gen_issue()
+    _create_rule(test_client, test_execution, issue, "FAILED")
+    _post(test_client, test_execution, "ruled", "FAILED")
+    assert [a.issue_id for a in test_execution.test_results[0].issue_attachments] == [issue.id]
+
+    _post(test_client, test_execution, "ruled", "PASSED")
+
+    db_session.expire_all()
+    assert test_execution.test_results[0].issue_attachments == []
+
+
+def test_changing_only_the_comment_clears_the_attachments_and_reapplies_rules(
+    test_client: TestClient, test_execution: TestExecution, db_session: Session, generator: DataGenerator
+):
+    result_id, issue, gauges = _setup_triaged_result(
+        test_client, test_execution, db_session, generator, "text", "FAILED", comment="a"
+    )
+    rule_issue = generator.gen_issue(key="43")
+    _create_rule(test_client, test_execution, rule_issue, "FAILED")
+
+    _post(test_client, test_execution, "text", "FAILED", comment="b")
+
+    db_session.expire_all()
+    [result] = test_execution.test_results
+    assert result.id == result_id
+    assert [a.issue_id for a in result.issue_attachments] == [rule_issue.id]
+    # Only the triaged gauge of the cleared attachment moves
+    assert gauges.delta() == (0, 0, 0, 0, 0, -1)
 
 
 def test_reposting_updates_comment_and_io_log(test_client: TestClient, test_execution: TestExecution):

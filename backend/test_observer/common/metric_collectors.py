@@ -109,19 +109,29 @@ def _adjust_metadata_metric(test_execution: "TestExecution", test_name: str, sta
 
 
 def update_test_result_status_metric(
-    test_execution: "TestExecution", test_result: "TestResult", old_status: "TestResultStatus"
+    test_execution: "TestExecution",
+    test_result: "TestResult",
+    old_status: "TestResultStatus",
+    cleared_issues: "list[Issue]",
 ) -> None:
-    """Move a result's gauges (including its triaged ones) from old_status to its current status."""
+    """Update gauges after a result changed and its issue attachments were cleared.
+
+    The triaged gauges lose the cleared attachments under old_status, even if the status is unchanged.
+    The result and metadata gauges move from old_status to the current status.
+    """
     if not _is_counted_in_metrics(test_result):
         return
 
     base_labels = _get_base_metric_labels(test_execution)
     test_name = test_result.test_case.name
+    for issue in cleared_issues:
+        _triaged_metric(base_labels, test_name, old_status, issue).dec()
+
+    if old_status == test_result.status:
+        return
     for status, delta in ((old_status, -1), (test_result.status, 1)):
         test_results.labels(**base_labels, test_name=test_name, status=status.value).inc(delta)
         _adjust_metadata_metric(test_execution, test_name, status.value, delta)
-        for attachment in test_result.issue_attachments:
-            _triaged_metric(base_labels, test_name, status, attachment.issue).inc(delta)
 
 
 def _triaged_metric(base_labels: dict[str, str], test_name: str, status: "TestResultStatus", issue: "Issue") -> Gauge:
