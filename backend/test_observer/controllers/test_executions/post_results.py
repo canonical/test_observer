@@ -14,7 +14,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 from fastapi import Depends, HTTPException, Security
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, selectinload
 
 from test_observer.common.enums import Permission
@@ -119,7 +119,7 @@ def post_results(
             update_test_results_metric(test_execution, test_case, result)
             continue
 
-        # Update in place so the result keeps its id and issue attachments
+        # Update in place so the result keeps its id; an identical re-post changes nothing
         if (test_result.status, test_result.comment, test_result.io_log) == (
             result.status,
             result.comment,
@@ -127,13 +127,16 @@ def post_results(
         ):
             continue
 
+        # The new result may not be what was triaged, so start untriaged and let the rules decide
         old_status = test_result.status
+        cleared_issues = [attachment.issue for attachment in test_result.issue_attachments]
+        db.execute(delete(IssueTestResultAttachment).where(IssueTestResultAttachment.test_result_id == test_result.id))
+        db.expire(test_result, ["issue_attachments"])
         test_result.status = result.status
         test_result.comment = result.comment
         test_result.io_log = result.io_log
         db.flush()
-        update_test_result_status_metric(test_execution, test_result, old_status)
-        # Rules only ever add attachments, and may match the new status
+        update_test_result_status_metric(test_execution, test_result, old_status, cleared_issues)
         apply_test_result_attachment_rules(db, test_result)
 
     db.commit()
