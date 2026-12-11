@@ -29,7 +29,7 @@ If your tests produce JUnit XML (for example ``pytest --junitxml=junit.xml``), y
         -H "Content-Type: application/xml" \
         --data-binary @junit.xml
 
-The file may have a ``<testsuites>`` or a ``<testsuite>`` root, and may contain several test suites. TO does not store the file. The results are merged per test case: a test case that already has a result in the execution is updated in place, keeping its issue attachments, and results for other test cases are kept. Uploading the same file again changes nothing. The response summarises what was recorded and lists any warnings.
+The file may have a ``<testsuites>`` or a ``<testsuite>`` root, and may contain several test suites. TO does not store the file. The results are merged per test case: a test case that already has a result in the execution is updated in place, and results for other test cases are kept. Uploading the same file again changes nothing and keeps issue attachments. If a result changes, its issue attachments are cleared and the attachment rules are evaluated again. The response summarises what was recorded and lists any warnings.
 
 Each ``<testcase>`` with a ``name`` becomes a test result (one without a name is skipped with a warning, and if a name repeats, the last occurrence is kept):
 
