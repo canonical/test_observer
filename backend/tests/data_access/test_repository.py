@@ -64,7 +64,7 @@ def test_get_or_create_returns_existing(db_session: Session):
     """Test that get_or_create returns an existing instance if it exists."""
 
     # Arrange
-    test_case = TestCase(name="existing", category="category")
+    test_case = TestCase(name="existing", category="category", family="snap")
     db_session.add(test_case)
     db_session.commit()
 
@@ -75,6 +75,7 @@ def test_get_or_create_returns_existing(db_session: Session):
         filter_kwargs={
             "name": test_case.name,
             "category": test_case.category,
+            "family": test_case.family,
         },
     )
 
@@ -85,7 +86,7 @@ def test_get_or_create_creates_new(db_session: Session):
     """Test that get_or_create creates a new instance if it doesn't exist."""
 
     # Arrange
-    test_case = TestCase(name="new", category="category")
+    test_case = TestCase(name="new", category="category", family="snap")
 
     # Act
 
@@ -96,7 +97,7 @@ def test_get_or_create_creates_new(db_session: Session):
     result = get_or_create(
         db_session,
         model=type(test_case),
-        filter_kwargs={"name": test_case.name, "category": test_case.category},
+        filter_kwargs={"name": test_case.name, "category": test_case.category, "family": test_case.family},
     )
 
     assert result.id is not None
@@ -124,7 +125,7 @@ def test_get_or_create_race_condition(
     monkeypatch.setattr(Query, "first", mock_first)
 
     # We add the instance to the database to simulate another process creating it
-    test_case = TestCase(name="new", category="category")
+    test_case = TestCase(name="new", category="category", family="snap")
     db_session.add(test_case)
     db_session.commit()
 
@@ -148,7 +149,7 @@ def test_get_or_create_race_condition(
     result = get_or_create(
         db_session,
         model=type(test_case),
-        filter_kwargs={"name": test_case.name, "category": test_case.category},
+        filter_kwargs={"name": test_case.name, "category": test_case.category, "family": test_case.family},
     )
 
     assert result.id == test_case.id
@@ -168,7 +169,7 @@ def test_get_or_create_does_not_commit(
     result = get_or_create(
         db_session,
         model=TestCase,
-        filter_kwargs={"name": test_case_name, "category": test_case_category},
+        filter_kwargs={"name": test_case_name, "category": test_case_category, "family": "snap"},
     )
 
     # Assert - the instance should exist in the session
@@ -185,24 +186,29 @@ def test_get_or_create_does_not_commit(
 
 
 def test_get_or_create_propagates_unrelated_unique_violation(db_session: Session):
-    db_session.add(TestCase(name="same", category="existing"))
+    db_session.add(TestCase(name="same", category="existing", family="snap"))
     db_session.flush()
 
     with pytest.raises(IntegrityError) as error:
-        get_or_create(db_session, TestCase, {"name": "same", "category": "different"})
-    assert postgres_error_details(error.value) == ("23505", "test_case_name_key")
+        get_or_create(db_session, TestCase, {"name": "same", "category": "different", "family": "snap"})
+    assert postgres_error_details(error.value) == ("23505", "test_case_name_family_key")
     assert db_session.query(TestCase).filter_by(name="same").one().category == "existing"
 
 
 def test_get_or_create_propagates_unique_violation_from_pending_objects(db_session: Session, monkeypatch: MonkeyPatch):
-    db_session.add_all([TestCase(name="target", category="cat"), TestCase(name="other", category="cat")])
+    db_session.add_all(
+        [
+            TestCase(name="target", category="cat", family="snap"),
+            TestCase(name="other", category="cat", family="snap"),
+        ]
+    )
     db_session.flush()
-    db_session.add(TestCase(name="other", category="cat"))
+    db_session.add(TestCase(name="other", category="cat", family="snap"))
     monkeypatch.setattr(Query, "first", lambda _: None)
 
     with pytest.raises(IntegrityError) as error:
-        get_or_create(db_session, TestCase, {"name": "target", "category": "cat"})
-    assert postgres_error_details(error.value) == ("23505", "test_case_name_key")
+        get_or_create(db_session, TestCase, {"name": "target", "category": "cat", "family": "snap"})
+    assert postgres_error_details(error.value) == ("23505", "test_case_name_family_key")
 
 
 def test_get_or_create_propagates_foreign_key_violation(db_session: Session):

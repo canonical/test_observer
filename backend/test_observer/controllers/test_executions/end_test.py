@@ -24,7 +24,6 @@ from test_observer.controllers.issues.attachment_rules_logic import (
 )
 from test_observer.data_access.models import (
     ArtefactBuild,
-    TestCase,
     TestExecution,
     TestResult,
 )
@@ -32,7 +31,7 @@ from test_observer.data_access.models_enums import (
     TestExecutionStatus,
     TestResultStatus,
 )
-from test_observer.data_access.repository import get_or_create
+from test_observer.data_access.repository import get_or_create_test_case
 from test_observer.data_access.setup import get_db
 
 from .logic import delete_previous_results
@@ -89,12 +88,14 @@ def _store_c3_test_results(
     c3_test_results: list[C3TestResult],
     test_execution: TestExecution,
 ) -> None:
+    family = test_execution.artefact_build.artefact.family
+
     for r in c3_test_results:
-        test_case = get_or_create(
+        test_case = get_or_create_test_case(
             db,
-            TestCase,
-            filter_kwargs={"name": r.name},
-            creation_kwargs={"category": r.category},
+            name=r.name,
+            family=family,
+            category=r.category,
         )
 
         if r.template_id:

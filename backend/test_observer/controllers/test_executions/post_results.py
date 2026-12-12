@@ -28,11 +28,10 @@ from test_observer.controllers.issues.attachment_rules_logic import (
 from test_observer.controllers.test_executions.models import TestResultRequest
 from test_observer.data_access.models import (
     ArtefactBuild,
-    TestCase,
     TestExecution,
     TestResult,
 )
-from test_observer.data_access.repository import get_or_create
+from test_observer.data_access.repository import get_or_create_test_case
 from test_observer.data_access.setup import get_db
 
 from .router import router
@@ -64,15 +63,15 @@ def post_results(
     if test_execution is None:
         raise HTTPException(status_code=404, detail="TestExecution not found")
 
+    family = test_execution.artefact_build.artefact.family
+
     for result in request:
-        test_case = get_or_create(
+        test_case = get_or_create_test_case(
             db,
-            TestCase,
-            filter_kwargs={"name": result.name},
-            creation_kwargs={
-                "category": result.category,
-                "template_id": result.template_id,
-            },
+            name=result.name,
+            family=family,
+            category=result.category,
+            template_id=result.template_id,
         )
 
         # get_or_create doesn't update fields on an already existing row,

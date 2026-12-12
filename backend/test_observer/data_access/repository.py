@@ -26,7 +26,16 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
 from .errors import postgres_error_details
-from .models import Artefact, ArtefactBuild, DataModel, Environment, Family, TestExecution, TestExecutionRelevantLink
+from .models import (
+    Artefact,
+    ArtefactBuild,
+    DataModel,
+    Environment,
+    Family,
+    TestCase,
+    TestExecution,
+    TestExecutionRelevantLink,
+)
 
 
 def get_families(session: Session) -> list[Family]:
@@ -302,6 +311,52 @@ def get_or_create(
             raise error from None
 
     return instance
+
+
+def get_or_create_test_case(
+    db: Session,
+    *,
+    name: str,
+    family: str,
+    category: str,
+    template_id: str = "",
+) -> TestCase:
+    """
+    Return the test case for ``(name, family)``.
+
+    During a rolling upgrade, instances running the previous code keep inserting
+    test cases with a NULL family. The expand migration keeps those legacy rows
+    unique by name. Claim such a row for this execution's family instead of
+    creating a sibling, so results are not split across two test cases. Callers
+    still update category/template_id on the returned row.
+    """
+    test_case = db.query(TestCase).filter_by(name=name, family=family).first()
+    if test_case is not None:
+        return test_case
+
+    # Lock the legacy row so concurrent writers for different families cannot
+    # claim it twice. Under READ COMMITTED a waiter re-checks the WHERE clause
+    # after the lock is released and sees that the row no longer matches.
+    legacy = db.query(TestCase).filter_by(name=name, family=None).with_for_update().first()
+    if legacy is not None:
+        try:
+            with db.begin_nested():
+                legacy.family = family
+                db.flush()
+        except DBAPIError as error:
+            if postgres_error_details(error)[0] != "23505":
+                raise
+            # Another writer created (name, family) while this row was being
+            # claimed. Use the row that won.
+            return db.query(TestCase).filter_by(name=name, family=family).one()
+        return legacy
+
+    return get_or_create(
+        db,
+        TestCase,
+        filter_kwargs={"name": name, "family": family},
+        creation_kwargs={"category": category, "template_id": template_id},
+    )
 
 
 def get_artefact_identity(fields: dict[str, Any]) -> dict[str, Any]:

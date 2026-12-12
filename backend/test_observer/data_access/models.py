@@ -745,8 +745,12 @@ class TestCase(Base):
 
     __test__ = False
     __tablename__ = "test_case"
+    __table_args__ = (UniqueConstraint("name", "family"),)
 
-    name: Mapped[str] = mapped_column(unique=True)
+    name: Mapped[str] = mapped_column()
+    # Nullable during the rolling-upgrade window: rows written by older API
+    # instances do not know their family yet. New rows always set it.
+    family: Mapped[str | None] = mapped_column(String(100), ForeignKey("family.name"), index=True)
     category: Mapped[str] = mapped_column(index=True)
     template_id: Mapped[str] = mapped_column(default="", index=True)
 

@@ -13,11 +13,14 @@
 # SPDX-FileCopyrightText: Copyright 2024 Canonical Ltd.
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from functools import partial
+
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
 from test_observer.common.enums import Permission
-from test_observer.data_access.models import TestExecution, TestResult
+from test_observer.data_access.models import TestCase, TestExecution, TestResult
 from tests.asserts import assert_fails_validation
 from tests.conftest import make_authenticated_request
 from tests.data_generator import DataGenerator
@@ -221,3 +224,132 @@ def test_apply_test_result_attachment_rules(
     assert response.status_code == 200
     assert test_execution.test_results[0].issue_attachments[0].issue_id == issue.id
     assert test_execution.test_results[0].issue_attachments[0].attachment_rule_id == attachment_rule_id
+
+
+def _create_execution(generator: DataGenerator, family: str) -> TestExecution:
+    artefact = generator.gen_artefact("beta", family=family, name=f"{family}-artefact")
+    artefact_build = generator.gen_artefact_build(artefact)
+    environment = generator.gen_environment(name=f"{family}-environment")
+    generator.gen_artefact_build_environment_review(artefact_build, environment)
+    return generator.gen_test_execution(artefact_build, environment)
+
+
+def test_same_case_name_in_different_families(
+    test_client: TestClient,
+    generator: DataGenerator,
+    db_session: Session,
+):
+    name = "shared-test-case"
+    submissions = [
+        (
+            _create_execution(generator, "snap"),
+            {
+                "name": name,
+                "status": "PASSED",
+                "template_id": "snap.template",
+                "category": "snap-category",
+            },
+        ),
+        (
+            _create_execution(generator, "charm"),
+            {
+                "name": name,
+                "status": "FAILED",
+                "template_id": "charm.template",
+                "category": "charm-category",
+            },
+        ),
+    ]
+
+    for execution, result in submissions:
+        response = make_authenticated_request(
+            partial(
+                test_client.post,
+                f"/v1/test-executions/{execution.id}/test-results",
+                json=[result],
+            ),
+            Permission.change_test,
+        )
+        assert response.status_code == 200
+
+    for execution, result in submissions:
+        assert execution.test_results[0].test_case.template_id == result["template_id"]
+        assert execution.test_results[0].test_case.category == result["category"]
+
+    test_cases = db_session.query(TestCase).filter_by(name=name).order_by(TestCase.family).all()
+    assert [(test_case.family, test_case.template_id, test_case.category) for test_case in test_cases] == [
+        ("charm", "charm.template", "charm-category"),
+        ("snap", "snap.template", "snap-category"),
+    ]
+
+
+def test_claims_legacy_test_case_without_family(
+    test_client: TestClient,
+    generator: DataGenerator,
+    db_session: Session,
+):
+    name = "legacy-post-result-test-case"
+    execution = _create_execution(generator, "snap")
+    legacy = TestCase(
+        name=name,
+        family=None,
+        category="legacy-category",
+        template_id="legacy.template",
+    )
+    db_session.add(legacy)
+    db_session.flush()
+    legacy_id = legacy.id
+
+    response = make_authenticated_request(
+        partial(
+            test_client.post,
+            f"/v1/test-executions/{execution.id}/test-results",
+            json=[
+                {
+                    "name": name,
+                    "status": "PASSED",
+                    "template_id": "snap.template",
+                    "category": "snap-category",
+                }
+            ],
+        ),
+        Permission.change_test,
+    )
+    assert response.status_code == 200
+
+    db_session.expire_all()
+    test_cases = db_session.query(TestCase).filter_by(name=name).all()
+    assert len(test_cases) == 1
+    assert test_cases[0].id == legacy_id
+    assert test_cases[0].family == "snap"
+    assert test_cases[0].template_id == "snap.template"
+    assert test_cases[0].category == "snap-category"
+
+    # Once the legacy row is claimed, another family gets its own row.
+    charm_execution = _create_execution(generator, "charm")
+    response = make_authenticated_request(
+        partial(
+            test_client.post,
+            f"/v1/test-executions/{charm_execution.id}/test-results",
+            json=[
+                {
+                    "name": name,
+                    "status": "PASSED",
+                    "template_id": "charm.template",
+                    "category": "charm-category",
+                }
+            ],
+        ),
+        Permission.change_test,
+    )
+    assert response.status_code == 200
+
+    db_session.expire_all()
+    test_cases = db_session.query(TestCase).filter_by(name=name).order_by(TestCase.family).all()
+    assert [(test_case.family, test_case.template_id, test_case.category) for test_case in test_cases] == [
+        ("charm", "charm.template", "charm-category"),
+        ("snap", "snap.template", "snap-category"),
+    ]
+    by_family = {test_case.family: test_case for test_case in test_cases}
+    assert by_family["snap"].id == legacy_id
+    assert by_family["charm"].id != legacy_id
