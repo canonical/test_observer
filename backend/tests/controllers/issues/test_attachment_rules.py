@@ -362,9 +362,17 @@ def test_attachment_rule_matches_only_selected_statuses(
     # Create test results with different statuses using the data generator
     tr_failed = generator.gen_test_result(test_case, test_execution, status=TestResultStatus.FAILED)
     apply_test_result_attachment_rules(db_session, tr_failed)
-    tr_skipped = generator.gen_test_result(test_case, test_execution, status=TestResultStatus.SKIPPED)
+    tr_skipped = generator.gen_test_result(
+        generator.gen_test_case(name="skipped-case", template_id="template"),
+        test_execution,
+        status=TestResultStatus.SKIPPED,
+    )
     apply_test_result_attachment_rules(db_session, tr_skipped)
-    tr_passed = generator.gen_test_result(test_case, test_execution, status=TestResultStatus.PASSED)
+    tr_passed = generator.gen_test_result(
+        generator.gen_test_case(name="passed-case", template_id="template"),
+        test_execution,
+        status=TestResultStatus.PASSED,
+    )
     apply_test_result_attachment_rules(db_session, tr_passed)
     db_session.commit()
 
@@ -414,7 +422,7 @@ def test_attachment_rule_with_empty_statuses_matches_all(
             "enabled": True,
             "families": [test_execution.artefact_build.artefact.family],
             "environment_names": [test_execution.environment.name],
-            "test_case_names": [test_case.name],
+            "test_case_names": [test_case.name, "passed-case", "skipped-case"],
             "template_ids": ["template"],
             "test_result_statuses": [],
             "execution_metadata": {},
@@ -425,9 +433,17 @@ def test_attachment_rule_with_empty_statuses_matches_all(
     # Create test results with different statuses using the data generator
     tr_failed = generator.gen_test_result(test_case, test_execution, status=TestResultStatus.FAILED)
     apply_test_result_attachment_rules(db_session, tr_failed)
-    tr_passed = generator.gen_test_result(test_case, test_execution, status=TestResultStatus.PASSED)
+    tr_passed = generator.gen_test_result(
+        generator.gen_test_case(name="passed-case", template_id="template"),
+        test_execution,
+        status=TestResultStatus.PASSED,
+    )
     apply_test_result_attachment_rules(db_session, tr_passed)
-    tr_skipped = generator.gen_test_result(test_case, test_execution, status=TestResultStatus.SKIPPED)
+    tr_skipped = generator.gen_test_result(
+        generator.gen_test_case(name="skipped-case", template_id="template"),
+        test_execution,
+        status=TestResultStatus.SKIPPED,
+    )
     apply_test_result_attachment_rules(db_session, tr_skipped)
     db_session.commit()
 

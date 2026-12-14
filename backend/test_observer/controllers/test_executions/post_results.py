@@ -37,6 +37,7 @@ from test_observer.data_access.models import (
 from test_observer.data_access.repository import get_or_create
 from test_observer.data_access.setup import get_db
 
+from .logic import collapse_repeated_test_names
 from .router import router
 
 
@@ -66,8 +67,7 @@ def post_results(
     if test_execution is None:
         raise HTTPException(status_code=404, detail="TestExecution not found")
 
-    # Process each test case once, using its last submission and keeping first-seen order
-    request = list({result.name: result for result in request}.values())
+    request = collapse_repeated_test_names(test_execution.id, request)
 
     existing_results: dict[int, TestResult] = {}
     for existing in db.scalars(
@@ -81,8 +81,6 @@ def post_results(
             selectinload(TestResult.test_case),
             selectinload(TestResult.issue_attachments).selectinload(IssueTestResultAttachment.issue),
         )
-        # Rows from before the execution lock may be duplicated; the newest wins.
-        .order_by(TestResult.id)
     ):
         existing_results[existing.test_case_id] = existing
 

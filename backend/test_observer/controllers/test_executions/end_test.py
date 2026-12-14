@@ -35,7 +35,7 @@ from test_observer.data_access.models_enums import (
 from test_observer.data_access.repository import get_or_create
 from test_observer.data_access.setup import get_db
 
-from .logic import delete_previous_results
+from .logic import collapse_repeated_test_names, delete_previous_results
 from .models import C3TestResult, C3TestResultStatus, EndTestExecutionRequest
 from .router import router
 
@@ -89,7 +89,7 @@ def _store_c3_test_results(
     c3_test_results: list[C3TestResult],
     test_execution: TestExecution,
 ) -> None:
-    for r in c3_test_results:
+    for r in collapse_repeated_test_names(test_execution.id, c3_test_results):
         test_case = get_or_create(
             db,
             TestCase,

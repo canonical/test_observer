@@ -263,3 +263,36 @@ def test_apply_test_result_attachment_rules(test_client: TestClient, generator: 
     assert response.status_code == 200
     assert test_execution.test_results[0].issue_attachments[0].issue_id == issue.id
     assert test_execution.test_results[0].issue_attachments[0].attachment_rule_id == attachment_rule_id
+
+
+def test_end_test_keeps_the_last_of_repeated_test_names(test_client: TestClient, generator: DataGenerator):
+    artefact_build = generator.gen_artefact_build(generator.gen_artefact("beta"))
+    environment = generator.gen_environment()
+    test_execution = generator.gen_test_execution(artefact_build, environment, ci_link="http://localhost")
+    generator.gen_artefact_build_environment_review(artefact_build, environment)
+
+    def result(name: str, status: str, comment: str) -> dict[str, str]:
+        return {"name": name, "status": status, "category": "cat", "comment": comment, "io_log": ""}
+
+    response = make_authenticated_request(
+        lambda: test_client.put(
+            "/v1/test-executions/end-test",
+            json={
+                "ci_link": test_execution.ci_link,
+                "c3_link": "",
+                "test_results": [
+                    result("repeated", "fail", "first"),
+                    result("single", "pass", ""),
+                    result("repeated", "pass", "last"),
+                ],
+                "relevant_links": [],
+            },
+        ),
+        Permission.change_test,
+    )
+
+    assert response.status_code == 200
+    stored = {r.test_case.name: r for r in test_execution.test_results}
+    assert list(stored) == ["repeated", "single"]
+    assert (stored["repeated"].status, stored["repeated"].comment) == ("PASSED", "last")
+    assert test_execution.status == "PASSED"

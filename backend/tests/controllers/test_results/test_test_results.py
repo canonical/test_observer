@@ -85,7 +85,6 @@ class TestSearchTestResults:
         """Test that window function count matches actual number of results"""
         # Create multiple test results with specific family
         environment = generator.gen_environment()
-        test_case = generator.gen_test_case(name=generate_unique_name("window_count"))
         snap_artefact = generator.gen_artefact(family="snap", name=generate_unique_name("snap_artefact"))
         artefact_build = generator.gen_artefact_build(snap_artefact)
         test_execution = generator.gen_test_execution(artefact_build, environment)
@@ -93,7 +92,9 @@ class TestSearchTestResults:
         # Create test results
         test_results = []
         for _ in range(7):
-            test_results.append(generator.gen_test_result(test_case, test_execution))
+            test_results.append(
+                generator.gen_test_result(generator.gen_test_case(name=generate_unique_name("extra")), test_execution)
+            )
 
         response = make_authenticated_request(
             lambda: test_client.get("/v1/test-results?families=snap&limit=3"),
@@ -116,14 +117,13 @@ class TestSearchTestResults:
         """Test that pagination works correctly with window function"""
         # Create test data
         environment = generator.gen_environment()
-        test_case = generator.gen_test_case(name=generate_unique_name("pagination"))
         charm_artefact = generator.gen_artefact(family="charm", name=generate_unique_name("charm_artefact"))
         artefact_build = generator.gen_artefact_build(charm_artefact)
         test_execution = generator.gen_test_execution(artefact_build, environment)
 
         # Create 5 test results
         for _ in range(5):
-            generator.gen_test_result(test_case, test_execution)
+            generator.gen_test_result(generator.gen_test_case(name=generate_unique_name("extra")), test_execution)
 
         # Test first page
         response1 = make_authenticated_request(
@@ -258,7 +258,9 @@ class TestSearchTestResults:
         artefact_build = generator.gen_artefact_build(artefact)
         test_execution = generator.gen_test_execution(artefact_build, environment)
         test_result1 = generator.gen_test_result(test_case, test_execution)
-        test_result2 = generator.gen_test_result(test_case, test_execution)
+        test_result2 = generator.gen_test_result(
+            generator.gen_test_case(name=generate_unique_name("extra")), test_execution
+        )
 
         # Create issues and attach them to different test results via API
         issue1 = generator.gen_issue(key="123")
@@ -302,7 +304,9 @@ class TestSearchTestResults:
         artefact_build = generator.gen_artefact_build(artefact)
         test_execution = generator.gen_test_execution(artefact_build, environment)
         test_result_with_issue = generator.gen_test_result(test_case, test_execution)
-        test_result_without_issue = generator.gen_test_result(test_case, test_execution)
+        test_result_without_issue = generator.gen_test_result(
+            generator.gen_test_case(name=generate_unique_name("extra")), test_execution
+        )
 
         # Create an issue and attach it to one test result
         issue = generator.gen_issue()
@@ -338,7 +342,9 @@ class TestSearchTestResults:
         artefact_build = generator.gen_artefact_build(artefact)
         test_execution = generator.gen_test_execution(artefact_build, environment)
         test_result_with_issue = generator.gen_test_result(test_case, test_execution)
-        test_result_without_issue = generator.gen_test_result(test_case, test_execution)
+        test_result_without_issue = generator.gen_test_result(
+            generator.gen_test_case(name=generate_unique_name("extra")), test_execution
+        )
 
         # Create an issue and attach it to one test result
         issue = generator.gen_issue()
@@ -902,7 +908,6 @@ class TestSearchTestResults:
             generator.gen_artefact(track="2"),
         ]
         environment = generator.gen_environment()
-        test_case = generator.gen_test_case()
         results = []
         for artefact in artefacts:
             for architecture in ["amd64", "arm64"]:
@@ -910,7 +915,11 @@ class TestSearchTestResults:
                 for _ in range(2):
                     execution = generator.gen_test_execution(build, environment)
                     for status in [TestResultStatus.PASSED, TestResultStatus.FAILED]:
-                        results.append(generator.gen_test_result(test_case, execution, status=status))
+                        results.append(
+                            generator.gen_test_result(
+                                generator.gen_test_case(name=generate_unique_name("extra")), execution, status=status
+                            )
+                        )
         selected_ids = {artefacts[index].id for index in selected_indices}
         params = {
             "artefact_ids": sorted(selected_ids) or [99999999],
@@ -1320,7 +1329,12 @@ class TestSearchTestResults:
 
         # Create test results with other statuses
         other_statuses = [s for s in TestResultStatus if s != status]
-        tr_no_list = [generator.gen_test_result(tc, te, status=other_status) for other_status in other_statuses]
+        tr_no_list = [
+            generator.gen_test_result(
+                generator.gen_test_case(name=generate_unique_name("case")), te, status=other_status
+            )
+            for other_status in other_statuses
+        ]
 
         resp = make_authenticated_request(
             lambda: test_client.get(f"/v1/test-results?test_result_statuses={status.value}"),
@@ -1350,8 +1364,12 @@ class TestSearchTestResults:
 
         # Create test results with different statuses
         tr_passed = generator.gen_test_result(tc, te, status=TestResultStatus.PASSED)
-        tr_failed = generator.gen_test_result(tc, te, status=TestResultStatus.FAILED)
-        tr_skipped = generator.gen_test_result(tc, te, status=TestResultStatus.SKIPPED)
+        tr_failed = generator.gen_test_result(
+            generator.gen_test_case(name=generate_unique_name("case")), te, status=TestResultStatus.FAILED
+        )
+        tr_skipped = generator.gen_test_result(
+            generator.gen_test_case(name=generate_unique_name("case")), te, status=TestResultStatus.SKIPPED
+        )
 
         # Query for PASSED and FAILED
         resp = make_authenticated_request(
@@ -1488,14 +1506,18 @@ class TestSearchTestResults:
         tr_passed_passed = generator.gen_test_result(tc, te_passed, status=TestResultStatus.PASSED)
 
         # Match execution status but not result status
-        tr_failed_passed = generator.gen_test_result(tc, te_passed, status=TestResultStatus.FAILED)
+        tr_failed_passed = generator.gen_test_result(
+            generator.gen_test_case(name=generate_unique_name("case")), te_passed, status=TestResultStatus.FAILED
+        )
 
         # Match result status but not execution status
         te_failed = generator.gen_test_execution(ab, env, status=TestExecutionStatus.FAILED)
         tr_passed_failed = generator.gen_test_result(tc, te_failed, status=TestResultStatus.PASSED)
 
         # Match neither
-        tr_failed_failed = generator.gen_test_result(tc, te_failed, status=TestResultStatus.FAILED)
+        tr_failed_failed = generator.gen_test_result(
+            generator.gen_test_case(name=generate_unique_name("case")), te_failed, status=TestResultStatus.FAILED
+        )
 
         # Query for PASSED result status and PASSED execution status
         resp = make_authenticated_request(
@@ -1529,12 +1551,11 @@ class TestSearchTestResults:
         """count reflects total results, limit and offset echo back the used values"""
         unique_marker = uuid.uuid4().hex[:8]
         environment = generator.gen_environment()
-        test_case = generator.gen_test_case(name=generate_unique_name("meta"))
         artefact = generator.gen_artefact(name=f"meta_artefact_{unique_marker}")
         artefact_build = generator.gen_artefact_build(artefact)
         test_execution = generator.gen_test_execution(artefact_build, environment)
         for _ in range(5):
-            generator.gen_test_result(test_case, test_execution)
+            generator.gen_test_result(generator.gen_test_case(name=generate_unique_name("case")), test_execution)
 
         response = make_authenticated_request(
             lambda: test_client.get(f"/v1/test-results?artefacts={artefact.name}&limit=2&offset=1"),
@@ -1586,14 +1607,13 @@ class TestWindowFunctionSpecific:
         """Test window function with various pagination edge cases"""
         # Create test data
         environment = generator.gen_environment()
-        test_case = generator.gen_test_case(name=generate_unique_name("edge_cases"))
         artefact = generator.gen_artefact(name=generate_unique_name("edge_artefact"))
         artefact_build = generator.gen_artefact_build(artefact)
         test_execution = generator.gen_test_execution(artefact_build, environment)
 
         # Create 10 test results
         for _ in range(10):
-            generator.gen_test_result(test_case, test_execution)
+            generator.gen_test_result(generator.gen_test_case(name=generate_unique_name("case")), test_execution)
 
         # Test if offset is at exact boundary
         response = make_authenticated_request(

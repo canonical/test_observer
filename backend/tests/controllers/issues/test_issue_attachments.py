@@ -48,7 +48,7 @@ def gen_test_results(generator: DataGenerator):
     artefact_build = generator.gen_artefact_build(artefact)
     test_execution = generator.gen_test_execution(artefact_build, environment)
     test_result_1 = generator.gen_test_result(test_case, test_execution)
-    test_result_2 = generator.gen_test_result(test_case, test_execution)
+    test_result_2 = generator.gen_test_result(generator.gen_test_case(name="camera/detect-2"), test_execution)
     return test_result_1, test_result_2
 
 
