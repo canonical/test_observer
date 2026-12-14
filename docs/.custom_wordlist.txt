@@ -24,6 +24,7 @@ https
 hw
 jira
 Jira
+JUnit
 lang
 latexmk
 lceil
