@@ -26,9 +26,7 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-# Needed while this code is on an internal repo
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   cla-check:
