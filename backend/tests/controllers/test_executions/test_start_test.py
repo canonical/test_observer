@@ -465,6 +465,25 @@ class TestFamilyIndependentTests:
         response = execute(start_request)
         assert response.json()["id"] == test_execution.id
 
+    def test_start_test_does_not_duplicate_relevant_links(self, execute: Execute, start_request: dict[str, Any]):
+        response = execute(
+            {**start_request, "relevant_links": [{"label": "Logs", "url": "https://example.com/logs/1"}]}
+        )
+        assert response.status_code == 200
+        test_execution = self._db_session.get(TestExecution, response.json()["id"])
+        assert test_execution is not None
+        assert len(test_execution.relevant_links) == 1
+
+        response = execute(
+            {**start_request, "relevant_links": [{"label": "Logs", "url": "https://example.com/logs/2"}]}
+        )
+        assert response.status_code == 200
+        assert response.json()["id"] == test_execution.id
+
+        self._db_session.refresh(test_execution)
+        assert len(test_execution.relevant_links) == 1
+        assert test_execution.relevant_links[0].url == "https://example.com/logs/2"
+
     def test_reuses_environment_and_build(self, execute: Execute, start_request: dict[str, Any]):
         response = execute(start_request)
         test_execution_1 = self._db_session.get(TestExecution, response.json()["id"])

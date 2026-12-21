@@ -1057,6 +1057,8 @@ class TestExecutionRelevantLink(Base):
     __test__ = False
     __tablename__ = "test_execution_relevant_link"
 
+    __table_args__ = (UniqueConstraint("test_execution_id", "label"),)
+
     test_execution_id: Mapped[int] = mapped_column(
         ForeignKey("test_execution.id", ondelete="CASCADE"), nullable=False, index=True
     )

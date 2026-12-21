@@ -43,6 +43,67 @@ def test_post_relevant_link_success(test_client: TestClient, generator: DataGene
     assert test_execution.relevant_links[0].label == link_data["label"]
 
 
+def test_post_relevant_link_with_existing_label_replaces_url(
+    test_client: TestClient, generator: DataGenerator, db_session: Session
+):
+    artefact = generator.gen_artefact("beta")
+    artefact_build = generator.gen_artefact_build(artefact)
+    environment = generator.gen_environment()
+    test_execution = generator.gen_test_execution(artefact_build, environment, ci_link="http://test.ci/link")
+
+    first_response = make_authenticated_request(
+        lambda: test_client.post(
+            f"/v1/test-executions/{test_execution.id}/links",
+            json={"label": "Logs", "url": "https://example.com/logs/1"},
+        ),
+        Permission.change_test,
+    )
+    assert first_response.status_code == 200
+
+    response = make_authenticated_request(
+        lambda: test_client.post(
+            f"/v1/test-executions/{test_execution.id}/links",
+            json={"label": "Logs", "url": "https://example.com/logs/2"},
+        ),
+        Permission.change_test,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == first_response.json()["id"]
+    assert response.json()["url"] == "https://example.com/logs/2"
+
+    db_session.refresh(test_execution)
+    assert len(test_execution.relevant_links) == 1
+    assert test_execution.relevant_links[0].url == "https://example.com/logs/2"
+
+
+def test_post_relevant_link_with_existing_label_and_url_is_idempotent(
+    test_client: TestClient, generator: DataGenerator, db_session: Session
+):
+    artefact = generator.gen_artefact("beta")
+    artefact_build = generator.gen_artefact_build(artefact)
+    environment = generator.gen_environment()
+    test_execution = generator.gen_test_execution(artefact_build, environment, ci_link="http://test.ci/link")
+    link_data = {"label": "Logs", "url": "https://example.com/logs/1"}
+
+    first_response = make_authenticated_request(
+        lambda: test_client.post(f"/v1/test-executions/{test_execution.id}/links", json=link_data),
+        Permission.change_test,
+    )
+    assert first_response.status_code == 200
+
+    response = make_authenticated_request(
+        lambda: test_client.post(f"/v1/test-executions/{test_execution.id}/links", json=link_data),
+        Permission.change_test,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == first_response.json()["id"]
+
+    db_session.refresh(test_execution)
+    assert len(test_execution.relevant_links) == 1
+
+
 def test_post_relevant_link_test_execution_not_found(test_client: TestClient):
     non_existent_id = 99999
     link_data = {"label": "Fake Link", "url": "http://fake.com"}

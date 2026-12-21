@@ -15,17 +15,28 @@
 
 """Test services functions"""
 
+import threading
+from collections.abc import Sequence
 from typing import TypeVar
 
 import pytest
 from pydantic import HttpUrl
 from pytest import MonkeyPatch
+from sqlalchemy import Engine, select
 from sqlalchemy.exc import DBAPIError, IntegrityError
-from sqlalchemy.orm import Query, Session
+from sqlalchemy.orm import Query, Session, sessionmaker
 
 from test_observer.controllers.families.validation import map_family_fk_violation
 from test_observer.data_access.errors import postgres_error_details
-from test_observer.data_access.models import ArtefactMatchingRule, TestCase
+from test_observer.data_access.models import (
+    Artefact,
+    ArtefactBuild,
+    ArtefactMatchingRule,
+    Environment,
+    TestCase,
+    TestExecution,
+    TestExecutionRelevantLink,
+)
 from test_observer.data_access.repository import (
     create_test_execution_relevant_link,
     get_or_create,
@@ -58,6 +69,93 @@ def test_create_test_execution_relevant_link(db_session: Session, generator: Dat
     assert link.created_at is not None
     db_session.refresh(test_execution)
     assert any(rl.id == link.id for rl in test_execution.relevant_links)
+
+
+def test_create_test_execution_relevant_link_concurrent_same_label(db_engine: Engine):
+    """Concurrent creates for the same (execution, label) must not raise IntegrityError."""
+    # Use sessions bound directly to the engine (not the transactional db_session
+    # fixture) so the execution is committed and visible to the worker threads.
+    for iteration in range(3):
+        setup_session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)()
+        try:
+            generator = DataGenerator(setup_session)
+            artefact = generator.gen_artefact(name=f"concurrent-link-{iteration}")
+            artefact_build = generator.gen_artefact_build(artefact=artefact)
+            environment = generator.gen_environment(name=f"concurrent-link-{iteration}")
+            test_execution = generator.gen_test_execution(artefact_build=artefact_build, environment=environment)
+            test_execution_id, artefact_build_id, artefact_id, environment_id = (
+                test_execution.id,
+                artefact_build.id,
+                artefact.id,
+                environment.id,
+            )
+        finally:
+            setup_session.close()
+
+        barrier = threading.Barrier(2)
+        results: list[tuple[int, str]] = []
+        errors: list[Exception] = []
+
+        def create_link(
+            url: str,
+            barrier: threading.Barrier = barrier,
+            test_execution_id: int = test_execution_id,
+            results: list[tuple[int, str]] = results,
+            errors: list[Exception] = errors,
+        ) -> None:
+            session = sessionmaker(bind=db_engine, autoflush=False, expire_on_commit=False)()
+            try:
+                barrier.wait(timeout=10)
+                link = create_test_execution_relevant_link(session, test_execution_id, "Logs", HttpUrl(url))
+                results.append((link.id, str(link.url)))
+            except Exception as exc:  # noqa: BLE001 - surfaced via assertion below
+                errors.append(exc)
+            finally:
+                session.close()
+
+        links: Sequence[TestExecutionRelevantLink] = []
+        try:
+            threads = [
+                threading.Thread(target=create_link, args=(url,))
+                for url in ("https://example.com/logs/1", "https://example.com/logs/2")
+            ]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=30)
+
+            verify_session = sessionmaker(bind=db_engine)()
+            try:
+                links = verify_session.scalars(
+                    select(TestExecutionRelevantLink).where(
+                        TestExecutionRelevantLink.test_execution_id == test_execution_id,
+                        TestExecutionRelevantLink.label == "Logs",
+                    )
+                ).all()
+            finally:
+                verify_session.close()
+        finally:
+            # Clean up the committed rows so later tests see an empty database.
+            cleanup_session = sessionmaker(bind=db_engine)()
+            try:
+                for model, row_id in (
+                    (TestExecution, test_execution_id),
+                    (ArtefactBuild, artefact_build_id),
+                    (Artefact, artefact_id),
+                    (Environment, environment_id),
+                ):
+                    row = cleanup_session.get(model, row_id)
+                    if row is not None:
+                        cleanup_session.delete(row)
+                cleanup_session.commit()
+            finally:
+                cleanup_session.close()
+
+        assert not errors
+        assert len(results) == 2
+        assert len({link_id for link_id, _url in results}) == 1
+        assert len(links) == 1
+        assert links[0].url in {"https://example.com/logs/1", "https://example.com/logs/2"}
 
 
 def test_get_or_create_returns_existing(db_session: Session):
