@@ -339,6 +339,7 @@ def test_changing_the_status_clears_the_attachments_and_moves_the_gauges(
     )
     rule_issue = generator.gen_issue(key="43")
     _create_rule(test_client, test_execution, rule_issue, "FAILED")
+    rule_gauges = _Gauges(test_execution, "move", rule_issue)
 
     _post(test_client, test_execution, "move", "FAILED")
 
@@ -347,8 +348,9 @@ def test_changing_the_status_clears_the_attachments_and_moves_the_gauges(
     assert result.id == result_id
     # The manual attachment is gone and the matching rule attached its own issue
     assert [a.issue_id for a in result.issue_attachments] == [rule_issue.id]
-    # Rule-created attachments do not increment the triaged gauge (#1030)
     assert gauges.delta() == (-1, 1, -1, 1, -1, 0)
+    # The rule-created attachment increments the triaged gauge for its status
+    assert rule_gauges.delta() == (-1, 1, -1, 1, 0, 1)
 
 
 def test_changing_a_failed_result_to_passed_clears_the_rule_attachment(
@@ -373,6 +375,7 @@ def test_changing_only_the_comment_clears_the_attachments_and_reapplies_rules(
     )
     rule_issue = generator.gen_issue(key="43")
     _create_rule(test_client, test_execution, rule_issue, "FAILED")
+    rule_gauges = _Gauges(test_execution, "text", rule_issue)
 
     _post(test_client, test_execution, "text", "FAILED", comment="b")
 
@@ -382,6 +385,8 @@ def test_changing_only_the_comment_clears_the_attachments_and_reapplies_rules(
     assert [a.issue_id for a in result.issue_attachments] == [rule_issue.id]
     # Only the triaged gauge of the cleared attachment moves
     assert gauges.delta() == (0, 0, 0, 0, 0, -1)
+    # The rule-created attachment increments the triaged gauge for its status
+    assert rule_gauges.delta() == (0, 0, 0, 0, 0, 1)
 
 
 def test_reposting_updates_comment_and_io_log(test_client: TestClient, test_execution: TestExecution):

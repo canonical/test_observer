@@ -14,16 +14,23 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import pytest
+from prometheus_client import REGISTRY
 from sqlalchemy.orm import Session
 
+from test_observer.common.metric_collectors import _get_base_metric_labels
 from test_observer.controllers.issues.attachment_rules_logic import (
     apply_test_result_attachment_rules,
     query_matching_test_result_attachment_rules,
 )
 from test_observer.data_access.models import (
+    Issue,
     IssueTestResultAttachmentRule,
     IssueTestResultAttachmentRuleExecutionMetadata,
+    TestCase,
+    TestExecution,
+    TestResult,
 )
+from test_observer.data_access.models_enums import TestResultStatus
 from tests.data_generator import DataGenerator
 
 params_query_matching_test_result_attachment_rules: list[dict] = [
@@ -278,3 +285,61 @@ def test_apply_test_result_attachment_rules(
         (issue_1.id, attachment_rules[0].id),
         (issue_3.id, attachment_rules[2].id),
     }
+
+
+def _triaged_metric_value(
+    test_execution: TestExecution, test_case: TestCase, test_result: TestResult, issue: Issue
+) -> float:
+    labels = {
+        **_get_base_metric_labels(test_execution),
+        "test_name": test_case.name,
+        "status": test_result.status.value,
+        "issue_source": issue.source.value,
+        "issue_project": issue.project,
+        "issue_key": issue.key,
+    }
+    for metric in REGISTRY.collect():
+        if metric.name == "test_observer_test_results_triaged":
+            for sample in metric.samples:
+                if sample.name == metric.name and all(sample.labels.get(k) == v for k, v in labels.items()):
+                    return sample.value
+    return 0.0
+
+
+def test_apply_test_result_attachment_rules_increments_triaged_metric(
+    generator: DataGenerator,
+    db_session: Session,
+):
+    artefact = generator.gen_artefact()
+    artefact_build = generator.gen_artefact_build(artefact=artefact)
+    environment = generator.gen_environment()
+    test_execution = generator.gen_test_execution(artefact_build=artefact_build, environment=environment)
+    test_case = generator.gen_test_case(template_id="some-template")
+    test_result = generator.gen_test_result(
+        test_case=test_case, test_execution=test_execution, status=TestResultStatus.FAILED
+    )
+    issue_1 = generator.gen_issue(key="1")
+    issue_2 = generator.gen_issue(key="2")
+
+    # Two matching rules for issue_1 and one for issue_2: each issue is attached once
+    for attachment_rule in [
+        IssueTestResultAttachmentRule(issue=issue_1, template_ids=["some-template"]),
+        IssueTestResultAttachmentRule(issue=issue_1, families=["snap"]),
+        IssueTestResultAttachmentRule(issue=issue_2, families=["snap"]),
+    ]:
+        db_session.add(attachment_rule)
+    db_session.commit()
+
+    initial_1 = _triaged_metric_value(test_execution, test_case, test_result, issue_1)
+    initial_2 = _triaged_metric_value(test_execution, test_case, test_result, issue_2)
+
+    apply_test_result_attachment_rules(db_session, test_result)
+
+    assert _triaged_metric_value(test_execution, test_case, test_result, issue_1) == initial_1 + 1
+    assert _triaged_metric_value(test_execution, test_case, test_result, issue_2) == initial_2 + 1
+
+    # Re-applying creates no new attachments, so the metric must not move again
+    apply_test_result_attachment_rules(db_session, test_result)
+
+    assert _triaged_metric_value(test_execution, test_case, test_result, issue_1) == initial_1 + 1
+    assert _triaged_metric_value(test_execution, test_case, test_result, issue_2) == initial_2 + 1
