@@ -386,8 +386,16 @@ def get_or_create_environments(
 def create_test_execution_relevant_link(
     session: Session, test_execution_id: int, label: str, url: HttpUrl
 ) -> TestExecutionRelevantLink:
-    new_link = TestExecutionRelevantLink(test_execution_id=test_execution_id, label=label, url=url)
-    session.add(new_link)
+    link = session.execute(
+        pg_insert(TestExecutionRelevantLink)
+        .values(test_execution_id=test_execution_id, label=label, url=url)
+        .on_conflict_do_update(
+            index_elements=["test_execution_id", "label"],
+            set_={"url": url, "updated_at": func.now()},
+        )
+        .returning(TestExecutionRelevantLink),
+        # Sessions don't expire on commit, so refresh the link if it is already loaded
+        execution_options={"populate_existing": True},
+    ).scalar_one()
     session.commit()
-    session.refresh(new_link)
-    return new_link
+    return link
