@@ -13,10 +13,16 @@
 # SPDX-FileCopyrightText: Copyright 2024 Canonical Ltd.
 # SPDX-License-Identifier: AGPL-3.0-only
 
+from datetime import datetime, timedelta
+
 from fastapi.testclient import TestClient
+from prometheus_client import REGISTRY
 from sqlalchemy.orm import Session
 
+from test_observer.common.config import METRICS_INIT_DAYS
 from test_observer.common.enums import Permission
+from test_observer.common.metric_collectors import _get_base_metric_labels
+from test_observer.data_access.models import Issue, IssueTestResultAttachment, TestExecution
 from test_observer.data_access.models_enums import (
     TestExecutionStatus,
     TestResultStatus,
@@ -296,3 +302,109 @@ def test_end_test_keeps_the_last_of_repeated_test_names(test_client: TestClient,
     assert list(stored) == ["repeated", "single"]
     assert (stored["repeated"].status, stored["repeated"].comment) == ("PASSED", "last")
     assert test_execution.status == "PASSED"
+
+
+def _end_test(test_client: TestClient, test_execution: TestExecution, status: str) -> None:
+    response = make_authenticated_request(
+        lambda: test_client.put(
+            "/v1/test-executions/end-test",
+            json={
+                "ci_link": test_execution.ci_link,
+                "test_results": [
+                    {"name": "resent", "status": status, "category": "", "comment": "", "io_log": ""},
+                ],
+            },
+        ),
+        Permission.change_test,
+    )
+    assert response.status_code == 200
+
+
+def _triaged(test_execution: TestExecution, issue: Issue, status: str) -> float:
+    labels = {
+        **_get_base_metric_labels(test_execution),
+        "test_name": "resent",
+        "status": status,
+        "issue_source": issue.source.value,
+        "issue_project": issue.project,
+        "issue_key": issue.key,
+    }
+    return REGISTRY.get_sample_value("test_observer_test_results_triaged", labels) or 0
+
+
+def _create_rule(test_client: TestClient, test_execution: TestExecution, issue: Issue) -> None:
+    make_authenticated_request(
+        lambda: test_client.post(
+            f"/v1/issues/{issue.id}/attachment-rules",
+            json={"enabled": True, "families": [test_execution.artefact_build.artefact.family]},
+        ),
+        Permission.change_attachment_rule,
+    ).raise_for_status()
+
+
+def test_resending_end_test_counts_the_rule_attachment_once(test_client: TestClient, generator: DataGenerator):
+    artefact_build = generator.gen_artefact_build(generator.gen_artefact("beta"))
+    test_execution = generator.gen_test_execution(
+        artefact_build, generator.gen_environment(), ci_link="http://localhost"
+    )
+    issue = generator.gen_issue()
+    _create_rule(test_client, test_execution, issue)
+    passed = _triaged(test_execution, issue, "PASSED")
+    failed = _triaged(test_execution, issue, "FAILED")
+
+    _end_test(test_client, test_execution, "pass")
+    _end_test(test_client, test_execution, "pass")
+
+    assert _triaged(test_execution, issue, "PASSED") == passed + 1
+
+    # A different status moves the attachment to the new status
+    _end_test(test_client, test_execution, "fail")
+
+    assert _triaged(test_execution, issue, "PASSED") == passed
+    assert _triaged(test_execution, issue, "FAILED") == failed + 1
+
+
+def test_resending_end_test_uncounts_a_manual_attachment(
+    test_client: TestClient, generator: DataGenerator, db_session: Session
+):
+    artefact_build = generator.gen_artefact_build(generator.gen_artefact("beta"))
+    test_execution = generator.gen_test_execution(
+        artefact_build, generator.gen_environment(), ci_link="http://localhost"
+    )
+    issue = generator.gen_issue()
+    _end_test(test_client, test_execution, "pass")
+    before = _triaged(test_execution, issue, "PASSED")
+    make_authenticated_request(
+        lambda: test_client.post(
+            f"/v1/issues/{issue.id}/attach", json={"test_results": [test_execution.test_results[0].id]}
+        ),
+        Permission.change_issue_attachment,
+    ).raise_for_status()
+    assert _triaged(test_execution, issue, "PASSED") == before + 1
+
+    _end_test(test_client, test_execution, "pass")
+
+    db_session.expire_all()
+    assert test_execution.test_results[0].issue_attachments == []
+    assert _triaged(test_execution, issue, "PASSED") == before
+
+
+def test_resending_end_test_ignores_attachments_the_gauge_never_counted(
+    test_client: TestClient, generator: DataGenerator, db_session: Session
+):
+    artefact_build = generator.gen_artefact_build(generator.gen_artefact("beta"))
+    test_execution = generator.gen_test_execution(
+        artefact_build, generator.gen_environment(), ci_link="http://localhost"
+    )
+    issue = generator.gen_issue()
+    _end_test(test_client, test_execution, "pass")
+    # The initializer skips results older than the metrics window
+    [result] = test_execution.test_results
+    result.created_at = datetime.now() - timedelta(days=METRICS_INIT_DAYS + 1)
+    db_session.add(IssueTestResultAttachment(issue_id=issue.id, test_result_id=result.id))
+    db_session.commit()
+    before = _triaged(test_execution, issue, "PASSED")
+
+    _end_test(test_client, test_execution, "pass")
+
+    assert _triaged(test_execution, issue, "PASSED") == before

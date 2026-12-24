@@ -18,13 +18,15 @@ from collections import defaultdict
 from typing import Protocol, TypeVar
 
 from sqlalchemy import delete, desc, func, or_, over, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from test_observer.common.constants import PREVIOUS_TEST_RESULT_COUNT
+from test_observer.common.metric_collectors import update_test_result_status_metric
 from test_observer.controllers.test_executions.shared_models import PreviousTestResult
 from test_observer.data_access.models import (
     Artefact,
     ArtefactBuild,
+    IssueTestResultAttachment,
     TestEvent,
     TestExecution,
     TestResult,
@@ -58,6 +60,16 @@ def delete_previous_results(
     db: Session,
     test_execution: TestExecution,
 ):
+    # Deleting the results also deletes their issue attachments, so take those off the triaged gauge
+    for attachment in db.scalars(
+        select(IssueTestResultAttachment)
+        .join(IssueTestResultAttachment.test_result)
+        .where(TestResult.test_execution_id == test_execution.id)
+        .options(selectinload(IssueTestResultAttachment.issue))
+    ):
+        test_result = attachment.test_result
+        update_test_result_status_metric(test_execution, test_result, test_result.status, [attachment.issue])
+
     db.execute(delete(TestResult).where(TestResult.test_execution_id == test_execution.id))
     db.expire(test_execution, ["test_results"])
 

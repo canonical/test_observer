@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import InstrumentedAttribute
 
+from test_observer.common.metric_collectors import update_triaged_results_metric
 from test_observer.data_access.models import (
     Issue,
     IssueTestResultAttachment,
@@ -213,9 +214,16 @@ def apply_test_result_attachment_rules(db: Session, test_result: TestResult):
             ),
         )
         .on_conflict_do_nothing()
+        .returning(IssueTestResultAttachment.issue_id)
     )
 
-    db.execute(insert_stmt)
+    # Only newly inserted attachments count as triaged: conflicts (an issue
+    # already attached, or several matching rules for the same issue) return
+    # no row, so a re-applied rule does not increment the gauge again.
+    inserted_issue_ids = list(dict.fromkeys(db.execute(insert_stmt).scalars().all()))
+    if inserted_issue_ids:
+        for issue in db.scalars(select(Issue).where(Issue.id.in_(inserted_issue_ids))).all():
+            update_triaged_results_metric(test_result, issue)
 
     # Check if the issue has auto_rerun_enabled set and create rerun requests
     auto_rerun_rules_stmt = (
