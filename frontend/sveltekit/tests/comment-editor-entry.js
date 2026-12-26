@@ -3,6 +3,7 @@
 
 import { mount, unmount } from "svelte";
 import ArtefactInfoSection from "../src/lib/components/artefact/ArtefactInfoSection.svelte";
+import ArtefactSideFilters from "../src/lib/components/artefact/ArtefactSideFilters.svelte";
 import ArtefactPage from "../src/routes/family/[family]/[artefactId]/+page.svelte";
 
 /**
@@ -11,6 +12,14 @@ import ArtefactPage from "../src/routes/family/[family]/[artefactId]/+page.svelt
  */
 export function mountArtefactPage(target, props) {
   return mount(ArtefactPage, { target, props });
+}
+
+/**
+ * @param {import("svelte").MountOptions["target"]} target
+ * @param {import("svelte").ComponentProps<typeof ArtefactSideFilters>} props
+ */
+export function mountSideFilters(target, props) {
+  return mount(ArtefactSideFilters, { target, props });
 }
 
 /**
