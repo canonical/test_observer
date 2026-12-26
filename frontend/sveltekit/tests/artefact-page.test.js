@@ -52,6 +52,8 @@ let mountCommentEditor;
 let unmountCommentEditor;
 /** @type {typeof import("../tests/comment-editor-entry").mountArtefactPage | undefined} */
 let mountArtefactPage;
+/** @type {typeof import("../tests/comment-editor-entry").mountSideFilters | undefined} */
+let mountSideFilters;
 /** @type {Window | undefined} */
 let browserWindow;
 /** @type {Map<string, PropertyDescriptor | undefined>} */
@@ -176,8 +178,12 @@ before(async () => {
     /** @type {typeof import("../tests/comment-editor-entry")} */ (
       importedModule
     );
-  ({ mountCommentEditor, unmountCommentEditor, mountArtefactPage } =
-    testModule);
+  ({
+    mountCommentEditor,
+    unmountCommentEditor,
+    mountArtefactPage,
+    mountSideFilters,
+  } = testModule);
 });
 
 after(async () => {
@@ -2206,5 +2212,71 @@ void test("rows group by build/environment review and shared environment selecti
     assert.equal(store.selectedEnvironmentIds.size, 0);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+void test("artefact sidebar filter groups are collapsed by default and can be toggled", async () => {
+  if (!browserWindow || !mountSideFilters || !unmountCommentEditor) {
+    throw new Error("Side filters browser test modules were not loaded");
+  }
+  const target = browserWindow.document.createElement("div");
+  browserWindow.document.body.append(target);
+  const store = {
+    allEnvironments: [
+      {
+        key: "review:201",
+        name: "env-alpha",
+        architecture: "amd64",
+        review: { id: 201, review_decision: [], review_comment: "" },
+        runsDescending: [{ id: 100, status: "PASSED", test_plan: "plan-a" }],
+      },
+      {
+        key: "review:202",
+        name: "env-beta",
+        architecture: "amd64",
+        review: {
+          id: 202,
+          review_decision: ["REJECTED"],
+          review_comment: "",
+        },
+        runsDescending: [{ id: 101, status: "FAILED", test_plan: "plan-b" }],
+      },
+    ],
+  };
+  // @ts-expect-error Test intentionally supplies only the store fields used by ArtefactSideFilters.
+  const component = mountSideFilters(target, { store });
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    await flush();
+    const groups = [
+      ...target.querySelectorAll(".side-filters details.filter-group"),
+    ];
+    assert.equal(groups.length, 5);
+    for (const group of groups) {
+      assert.equal(
+        group.hasAttribute("open"),
+        false,
+        `filter group should be collapsed by default: ${group.textContent}`,
+      );
+      assert.ok(group.querySelector("summary.filter-legend"));
+    }
+
+    const envGroup = groups[0];
+    const summary = envGroup.querySelector("summary.filter-legend");
+    assert.ok(summary);
+    summary.dispatchEvent(
+      new browserWindow.MouseEvent("click", { bubbles: true }),
+    );
+    await flush();
+    assert.equal(envGroup.hasAttribute("open"), true);
+
+    summary.dispatchEvent(
+      new browserWindow.MouseEvent("click", { bubbles: true }),
+    );
+    await flush();
+    assert.equal(envGroup.hasAttribute("open"), false);
+  } finally {
+    await unmountCommentEditor(component);
+    target.remove();
   }
 });
