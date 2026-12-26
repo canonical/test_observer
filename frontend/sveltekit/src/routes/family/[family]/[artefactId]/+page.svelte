@@ -137,6 +137,12 @@
   }
 </script>
 
+<svelte:head>
+  <title>
+    {store.artefact ? `TO | ${store.artefact.name}` : "Test Observer"}
+  </title>
+</svelte:head>
+
 {#if store.loading && !store.artefact}
   <div class="loading-page">
     <div class="spinner"></div>

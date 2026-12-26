@@ -427,6 +427,50 @@ void test("sidebar toggle names its action in both states", async () => {
   }
 });
 
+void test("artefact detail page sets document title to TO | <artefact name>", async () => {
+  if (!browserWindow || !mountArtefactPage || !unmountCommentEditor) {
+    throw new Error("Artefact page browser test modules were not loaded");
+  }
+  const originalFetch = globalThis.fetch;
+  const originalTitle = browserWindow.document.title;
+  browserWindow.document.title = "Test Observer";
+  globalThis.fetch = (url) => {
+    const path = new URL(url instanceof Request ? url.url : url).pathname;
+    return Promise.resolve(
+      path.endsWith("/artefacts/1")
+        ? jsonResponse({
+            id: 1,
+            name: "core22",
+            family: "snap",
+            stage: "",
+            status: "UNDECIDED",
+            reviewers: [],
+            comment: "",
+          })
+        : jsonResponse([]),
+    );
+  };
+  const target = browserWindow.document.createElement("div");
+  browserWindow.document.body.append(target);
+  // @ts-expect-error Happy DOM's element types differ from DOM lib types.
+  const component = mountArtefactPage(target, {
+    data: {
+      artefactId: 1,
+      family: { name: "snap" },
+    },
+  });
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    await flush();
+    assert.equal(browserWindow.document.title, "TO | core22");
+  } finally {
+    await unmountCommentEditor(component);
+    target.remove();
+    browserWindow.document.title = originalTitle;
+    globalThis.fetch = originalFetch;
+  }
+});
+
 void test("superseded session responses return no authorization evidence", async () => {
   if (!vite) throw new Error("Vite server was not started");
   const { userStore } =
